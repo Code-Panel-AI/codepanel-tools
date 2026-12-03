@@ -1,7 +1,7 @@
 /**
- * What every presence reporter shares (docs/agent-presence-plan.md): the
- * local MCP server's heartbeat, the `codepanel presence` CLI command and the
- * plugin's edit hook. Finding the connected repository a checkout's remote
+ * What the two presence reporters share (docs/agent-presence-plan.md): the
+ * local MCP server's heartbeat and the `codepanel presence` CLI command.
+ * Finding the connected repository a checkout's remote
  * names, telling a final refusal from a retryable one, and turning the
  * server's view plus the checkout's git state into what the agent is told.
  */
