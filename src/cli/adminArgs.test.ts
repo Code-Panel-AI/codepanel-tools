@@ -91,6 +91,23 @@ describe("admin parsing", () => {
 		expect(() => cmd("admin budget a 4 --reason")).toThrow("--reason needs a value");
 	});
 
+	test("purchase-limit takes whole dollars or default", () => {
+		expect(cmd("admin purchase-limit a 500 --reason why")).toEqual({
+			kind: "admin.purchaseLimit",
+			login: "a",
+			monthlyUsd: 500,
+			reason: "why",
+		});
+		expect(cmd("admin purchase-limit a 0 --reason why")).toMatchObject({ monthlyUsd: 0 });
+		expect(cmd("admin purchase-limit a default --reason why")).toMatchObject({
+			monthlyUsd: "default",
+		});
+		expect(() => cmd("admin purchase-limit a -1 --reason why")).toThrow("negative");
+		expect(() => cmd("admin purchase-limit a 2.5 --reason why")).toThrow("whole dollars");
+		expect(() => cmd("admin purchase-limit a 25001 --reason why")).toThrow("at most 25000");
+		expect(() => cmd("admin purchase-limit a 4 --reason")).toThrow("--reason needs a value");
+	});
+
 	test("undo and refresh-models", () => {
 		expect(cmd("admin undo k17 --reason oops")).toEqual({
 			kind: "admin.undo",

@@ -1,0 +1,130 @@
+/**
+ * `codepanel inbox` prints what waits on the owner across the account's
+ * runs, most blocking first, with the stats line (GET /inbox).
+ * `codepanel inbox answer allow|deny <runId:interruptId...>` answers many
+ * interrupts in one call (POST /inbox/answer), and `codepanel inbox dismiss
+ * <runId> [--undo]` takes an ended run's item out or puts it back. The
+ * same calls as the MCP inbox tools (packages/mcp-tools/src/inboxTools.ts).
+ */
+
+import type { Inbox, InboxAnswered, InboxDismissed } from "@codepanel/client/apiTypes";
+import type { CodePanelClient } from "@codepanel/client/client";
+import { wakeLocalRunner } from "@codepanel/client/localRunner";
+import { formatSpend } from "@codepanel/client/money";
+import { noExtra } from "./tokens";
+import { UsageError } from "./usageError";
+
+type Target = { runId: string; interruptId: string };
+
+export type InboxCommand =
+	| { kind: "inbox" }
+	| { kind: "inbox.answer"; answer: "allow" | "deny"; targets: Target[]; agent?: string }
+	| { kind: "inbox.dismiss"; runId: string; undo: boolean };
+
+interface FlagReader {
+	flag(name: string): string | undefined;
+	bool(name: string): boolean;
+}
+
+const TARGET = /^([^:\s]+):([^:\s]+)$/;
+
+function targetOf(arg: string): Target {
+	const match = TARGET.exec(arg);
+	if (!match?.[1] || !match[2]) throw new UsageError(`expected runId:interruptId, got ${arg}`);
+	return { runId: match[1], interruptId: match[2] };
+}
+
+/** `positionals` are what follows `inbox`. */
+export function parseInbox(positionals: string[], r: FlagReader): InboxCommand {
+	const [verb, first, ...rest] = positionals;
+	if (verb === undefined) return { kind: "inbox" };
+	if (verb === "answer") {
+		if (first !== "allow" && first !== "deny") throw new UsageError("expected allow or deny");
+		if (rest.length === 0) throw new UsageError("expected at least one runId:interruptId");
+		return {
+			kind: "inbox.answer",
+			answer: first,
+			targets: rest.map(targetOf),
+			agent: r.flag("agent"),
+		};
+	}
+	if (verb === "dismiss") {
+		noExtra(rest);
+		if (!first) throw new UsageError("expected a run id");
+		return { kind: "inbox.dismiss", runId: first, undo: r.bool("undo") };
+	}
+	throw new UsageError("expected inbox, inbox answer or inbox dismiss");
+}
+
+export async function executeInbox(
+	command: InboxCommand,
+	client: CodePanelClient,
+	wake: () => Promise<boolean> = () => wakeLocalRunner(),
+): Promise<unknown> {
+	switch (command.kind) {
+		case "inbox":
+			return client.request<Inbox>("GET", "/inbox");
+		case "inbox.answer": {
+			const answered = await client.request<InboxAnswered>("POST", "/inbox/answer", {
+				targets: command.targets,
+				answer: command.answer,
+				agent: command.agent ?? process.env.CODEPANEL_AGENT,
+			});
+			// The answers are recorded; a wake that fails only leaves the runner to its next check.
+			await wake().catch(() => false);
+			return answered;
+		}
+		case "inbox.dismiss":
+			return client.request<InboxDismissed>("POST", "/inbox/dismiss", {
+				runId: command.runId,
+				undo: command.undo,
+			});
+	}
+}
+
+type Item = Inbox["items"][number];
+
+function itemLines(item: Item): string[] {
+	const targets = item.targets.map((t) =>
+		t.interruptId ? `${t.runId}:${t.interruptId}` : t.runId,
+	);
+	return [
+		`${item.kind} (blocks ${item.blocks}): ${item.summary}`,
+		`  targets ${targets.join(" ")}`,
+		`  next: ${item.nextAction}`,
+	];
+}
+
+function statsLine({ stats }: Inbox): string {
+	const merge =
+		stats.mergeRate === null
+			? "no merges yet"
+			: `${Math.round(stats.mergeRate * 100)}% merged of ${stats.mergeSample}`;
+	const partial = stats.counted ? "" : " (still counting)";
+	return `${stats.running} running, ${stats.queued} queued, ${stats.waiting} waiting on you, ${stats.succeededToday} succeeded today${partial}; ${merge}; ${formatSpend(stats.spentTodayUsd)} of ${formatSpend(stats.dayCapUsd)} today`;
+}
+
+export function formatInbox(command: InboxCommand, result: unknown): string {
+	switch (command.kind) {
+		case "inbox": {
+			const inbox = result as Inbox;
+			const items = inbox.items.flatMap(itemLines);
+			const empty = items.length === 0 ? ["Nothing waits on you."] : [];
+			const cut = inbox.cut ? ["More wait than one read holds: settle these and read again."] : [];
+			return [...items, ...empty, ...cut, statsLine(inbox)].join("\n");
+		}
+		case "inbox.answer": {
+			const { answered, failed, results } = result as InboxAnswered;
+			const refused = results
+				.filter((r) => !r.ok)
+				.map((r) => `  ${r.runId}:${r.interruptId} ${r.reason ?? "refused"}: ${r.error ?? ""}`);
+			return [`${answered} answered ${command.answer}, ${failed} refused.`, ...refused].join("\n");
+		}
+		case "inbox.dismiss": {
+			const { before, after } = result as InboxDismissed;
+			const was = before.attention ?? "not in the inbox";
+			const now = after.attention ?? "not in the inbox";
+			return `${after.runId} was ${was}; now ${now}.`;
+		}
+	}
+}

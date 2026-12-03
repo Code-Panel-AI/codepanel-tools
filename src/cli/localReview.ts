@@ -6,7 +6,7 @@
  * the server does not store.
  */
 import { execFile } from "node:child_process";
-import { briefPathsParam, type CodePanelClient, type ReviewBrief } from "../lib/client";
+import { briefPathsParam, type CodePanelClient, type ReviewBrief } from "@codepanel/client/client";
 import { UsageError } from "./usageError";
 
 /** Runs git with these arguments in the current directory: its stdout, or null when it fails. */

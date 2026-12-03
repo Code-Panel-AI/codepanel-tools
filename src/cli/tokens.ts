@@ -2,10 +2,26 @@
  * Reading argv: flags and positionals, and the arguments most commands share
  * (a repository, a pull request). Pure.
  */
-import type { ReasoningEffort } from "../lib/client";
+import { REASONING_EFFORTS, type ReasoningEffort } from "@codepanel/client/agentLiterals";
 import { UsageError } from "./usageError";
 
-const BOOLEAN_FLAGS = new Set(["json", "connectable", "trigger", "all", "help", "wait", "local"]);
+const BOOLEAN_FLAGS = new Set([
+	"cheaper",
+	"saved",
+	"json",
+	"connectable",
+	"trigger",
+	"all",
+	"help",
+	"wait",
+	"local",
+	"detail",
+	"default",
+	"probe",
+	"no-pins",
+	"undo",
+	"learn",
+]);
 /**
  * Every option that takes a value. The tokenizer must know them: it cannot
  * tell `--jsn review` (a typo) from `--panel review` (a value) by looking at
@@ -13,57 +29,122 @@ const BOOLEAN_FLAGS = new Set(["json", "connectable", "trigger", "all", "help", 
  * these two sets.
  */
 const VALUE_FLAGS = new Set([
+	"auto-approve",
+	"run",
+	"interrupt",
+	"pin",
+	"planner",
 	"agent",
 	"agent-files",
+	"agents",
 	"author-agent",
 	"author-model",
+	"account-id",
+	"after",
 	"as-of",
 	"auto-review",
 	"bot-max-rounds",
 	"budget",
 	"cap",
+	"coding-agent",
+	"concurrency",
+	"coordinator-model",
+	"coordinator-provider",
 	"cost",
 	"cursor",
 	"days",
+	"default-host",
+	"depth",
+	"context",
+	"option",
+	"reversibility",
 	"effort",
+	"environment",
 	"file",
 	"gate",
 	"inline-suggestions",
+	"instructions",
+	"intent",
 	"limit",
+	"setup",
+	"verify",
+	"cross-family",
 	"escalate-on",
 	"escalate-to",
+	"evidence",
+	"fallback",
+	"full-lane-marker",
+	"full-lane-paths",
+	"harness",
+	"host",
+	"max-depth",
+	"max-running",
+	"max-subtasks",
+	"max-usd",
+	"members",
+	"orchestrator",
+	"order",
+	"rules",
+	"review-subtasks",
+	"run-usd",
 	"max-usd-per-pr",
 	"max-auto-rounds",
 	"model",
+	"mode",
+	"mode-ceiling",
 	"monthly",
 	"name",
+	"new-thread",
 	"note",
 	"pack",
 	"paths",
+	"path-scope",
 	"panel",
 	"pr",
 	"prompt",
 	"quality",
 	"provider",
+	"read-only",
 	"reason",
 	"repo",
 	"request-id",
 	"reviewer",
 	"role",
+	"rules-preset",
 	"roles",
 	"scope",
 	"scopes",
 	"step-back-after-rounds",
+	"submit",
+	"session-key",
+	"source",
 	"sha",
 	"status",
+	"stored-keys",
+	"swarm-worker",
 	"switches",
+	"team",
 	"text",
+	"ticket",
+	"title",
 	"threshold",
 	"timeout",
+	"tools",
 	"topic",
 	"traceparent",
+	"trusted-bots",
 	"until",
 	"url",
+	"week",
+	"label",
+	"idle-minutes",
+	"schedule",
+	"worker",
+	"task-usd",
+	"day-usd",
+	"max-concurrent",
+	"worker-provider",
+	"worker-model",
 ]);
 /** A Map, not an object, so `--wait=constructor` finds no inherited key. */
 const BOOLEAN_WORDS: ReadonlyMap<string, boolean> = new Map([
@@ -72,7 +153,6 @@ const BOOLEAN_WORDS: ReadonlyMap<string, boolean> = new Map([
 	["false", false],
 	["0", false],
 ]);
-const EFFORTS: readonly ReasoningEffort[] = ["none", "low", "medium", "high", "xhigh", "max"];
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const HELP_SHORT_FLAG = "-h";
 const END_OF_OPTIONS = "--";
@@ -170,8 +250,8 @@ export class Reader {
 	effort(): ReasoningEffort | undefined {
 		const value = this.flag("effort");
 		if (value === undefined) return undefined;
-		if (!(EFFORTS as readonly string[]).includes(value)) {
-			throw new UsageError(`--effort must be one of: ${EFFORTS.join(", ")}`);
+		if (!(REASONING_EFFORTS as readonly string[]).includes(value)) {
+			throw new UsageError(`--effort must be one of: ${REASONING_EFFORTS.join(", ")}`);
 		}
 		return value as ReasoningEffort;
 	}
@@ -190,7 +270,7 @@ export function repoArg(value: string | undefined): string {
 }
 
 /** A pull request number: a positive whole number. */
-function prNumber(text: string | undefined): number {
+export function prNumber(text: string | undefined): number {
 	const n = Number(text);
 	if (!Number.isSafeInteger(n) || n < 1) {
 		throw new UsageError("the pull request number must be a positive whole number");

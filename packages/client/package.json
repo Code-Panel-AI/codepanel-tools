@@ -1,0 +1,13 @@
+{
+	"name": "@codepanel/client",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"openapi-fetch": "0.17.0"
+	}
+}

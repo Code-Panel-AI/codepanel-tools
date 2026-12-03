@@ -53,11 +53,39 @@ describe("parseArgs", () => {
 		expect(() => cmd("repos set acme/app --escalate-to a --escalate-on soon")).toThrow(
 			"--escalate-on",
 		);
+		expect(
+			parseArgs([
+				...["repos", "set", "acme/app", "--cross-family", "on"],
+				...["--full-lane-paths", "convex/schema.ts,**/billing/**"],
+				...["--full-lane-marker", "## Whiteboard defense"],
+			]).command,
+		).toMatchObject({
+			crossFamilyReview: {
+				enabled: true,
+				fullLanePaths: ["convex/schema.ts", "**/billing/**"],
+				fullLaneMarker: "## Whiteboard defense",
+			},
+		});
+		expect(cmd("repos set acme/app --cross-family off")).toMatchObject({
+			crossFamilyReview: { enabled: false },
+		});
+		expect(cmd("repos set acme/app --cross-family none")).toMatchObject({
+			crossFamilyReview: null,
+		});
+		expect(() => cmd("repos set acme/app --full-lane-paths a/**")).toThrow("--cross-family");
+		expect(() => cmd("repos set acme/app --cross-family maybe")).toThrow("--cross-family");
 		expect(cmd("repos set acme/app --inline-suggestions on")).toMatchObject({
 			inlineSuggestions: true,
 		});
 		expect(() => cmd("repos set acme/app --inline-suggestions yes")).toThrow(
 			"--inline-suggestions must be on or off",
+		);
+		expect(cmd("repos set acme/app --auto-approve on")).toMatchObject({ autoApproveOnPass: true });
+		expect(cmd("repos set acme/app --auto-approve off")).toMatchObject({
+			autoApproveOnPass: false,
+		});
+		expect(() => cmd("repos set acme/app --auto-approve yes")).toThrow(
+			"--auto-approve must be on or off",
 		);
 	});
 
@@ -200,14 +228,21 @@ describe("parseArgs", () => {
 			pr: 7,
 			ref: "F3",
 			rating: "down",
-			reason: "false_positive",
+			reason: "false-positive",
 			note: "why",
 			agent: "codex",
 		});
 		expect(cmd("feedback acme/app 7 review up")).toMatchObject({ ref: "review", rating: "up" });
 		expect(() => cmd("feedback acme/app#7 F3")).toThrow("expected up or down");
 		expect(() => cmd("feedback acme/app#7 #3 up")).toThrow("expected a finding like F3");
-		expect(() => cmd("feedback acme/app#7 F3 up --reason meh")).toThrow("--reason must be one of");
+		// The /feedback words: a reason after the rating, or in place of it.
+		expect(cmd("feedback acme/app#7 F3 up fixed")).toMatchObject({ rating: "up", reason: "fixed" });
+		const implied = cmd("feedback acme/app#7 F5 fp");
+		expect(implied).toMatchObject({ ref: "F5", reason: "fp" });
+		expect(implied).not.toHaveProperty("rating");
+		expect(() => cmd("feedback acme/app#7 F3 up fixed --reason fixed")).toThrow(
+			"give the reason once",
+		);
 	});
 
 	test("knowledge prints a repo's document or replaces it from a file or stdin", () => {
@@ -288,6 +323,17 @@ test("quality names a repository and an optional window in days", () => {
 	expect(() => cmd("quality")).toThrow("owner/name");
 });
 
+test("precision-audit names a repository and an optional ISO week", () => {
+	expect(cmd("precision-audit acme/app")).toEqual({
+		kind: "precision-audit",
+		repo: "acme/app",
+		week: undefined,
+	});
+	expect(cmd("precision-audit acme/app --week 2026-W43")).toMatchObject({ week: "2026-W43" });
+	expect(() => cmd("precision-audit acme/app --week 43")).toThrow("--week");
+	expect(() => cmd("precision-audit acme/app extra")).toThrow();
+});
+
 describe("extra positionals are usage errors", () => {
 	test("each command refuses what it has no use for", () => {
 		for (const line of [
@@ -309,8 +355,8 @@ describe("extra positionals are usage errors", () => {
 			"findings acme/app#1 junk",
 			"findings dismiss abc junk",
 			"findings reopen acme/app#1 F3 junk",
-			"feedback acme/app#1 F3 up junk",
-			"feedback acme/app 1 review down junk",
+			"feedback acme/app#1 F3 up fixed junk",
+			"feedback acme/app 1 review down fp junk",
 			"rounds acme/app#1 3 junk",
 			"handoff acme/app#1 junk --text hi",
 			"quality acme/app junk",

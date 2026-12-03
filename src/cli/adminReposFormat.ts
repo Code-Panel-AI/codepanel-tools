@@ -1,5 +1,5 @@
 /** `codepanel admin repos`, printed as a summary; --json prints the whole response. */
-import type { AdminRepos } from "../lib/adminClient";
+import type { AdminRepos } from "@codepanel/client/adminClient";
 
 const DATE_TIME_CHARS = 16;
 /** Rows printed per list; the API returns more and --json prints them all. */

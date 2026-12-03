@@ -1,5 +1,10 @@
 /** Run and print the learning commands (learningArgs.ts). */
-import type { CodePanelClient, Learning, LearningAdded, LearningRated } from "../lib/client";
+import type {
+	CodePanelClient,
+	Learning,
+	LearningAdded,
+	LearningRated,
+} from "@codepanel/client/client";
 import type { LearningCommand } from "./learningArgs";
 
 export function executeLearning(

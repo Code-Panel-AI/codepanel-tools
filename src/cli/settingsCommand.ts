@@ -13,6 +13,7 @@ import {
 	type CodePanelClient,
 	type CreditsFirst,
 	type CreditsFirstChange,
+	type CrossFamilySetting,
 	ESCALATION_TRIGGERS,
 	type EscalationSetting,
 	type EscalationTrigger,
@@ -20,7 +21,7 @@ import {
 	type RepoSwitch,
 	type ReviewSwitchesUpdate,
 	type ReviewSwitchStates,
-} from "../lib/client";
+} from "@codepanel/client/client";
 import { noExtra, type Reader, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -167,6 +168,38 @@ export function escalationFlag(r: Reader): EscalationSetting | null | undefined 
 		throw new UsageError(`--escalate-on takes ${ESCALATION_TRIGGERS.join(", ")}, comma separated`);
 	}
 	return { contacts, triggers: triggers as EscalationTrigger[] };
+}
+
+/**
+ * `--cross-family on|off|none` (none clears it) with `--full-lane-paths
+ * glob,glob` and `--full-lane-marker "## heading"`; the server checks the globs.
+ */
+export function crossFamilyFlag(r: Reader): CrossFamilySetting | null | undefined {
+	const mode = r.flag("cross-family");
+	const paths = r.flag("full-lane-paths");
+	const marker = r.flag("full-lane-marker");
+	if (mode === undefined) {
+		if (paths !== undefined || marker !== undefined) {
+			throw new UsageError("--full-lane-paths and --full-lane-marker need --cross-family on");
+		}
+		return undefined;
+	}
+	if (mode === "none") {
+		if (paths !== undefined || marker !== undefined) {
+			throw new UsageError("--full-lane-* cannot go with --cross-family none");
+		}
+		return null;
+	}
+	if (mode !== "on" && mode !== "off") throw new UsageError("--cross-family takes on, off or none");
+	const globs = paths
+		?.split(",")
+		.map((g) => g.trim())
+		.filter(Boolean);
+	return {
+		enabled: mode === "on",
+		...(globs ? { fullLanePaths: globs } : {}),
+		...(marker === undefined ? {} : { fullLaneMarker: marker }),
+	};
 }
 
 export function executeSettings(command: SettingsCommand, client: CodePanelClient) {

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { AdminOverview, AdminRevenue, AdminUserDetail, AdminWrite } from "../lib/adminClient";
+import type {
+	AdminOverview,
+	AdminRevenue,
+	AdminUserDetail,
+	AdminWrite,
+} from "@codepanel/client/adminClient";
 import { adminNotice, formatAdmin } from "./adminCommand";
 
 const T = Date.parse("2026-10-01T12:00:00Z");
@@ -186,6 +191,7 @@ describe("formatAdmin", () => {
 			comp: { until: null, current: true },
 			credits: { allowanceUsd: 2, topupUsd: 5, starterGranted: true },
 			budget: { source: "custom", limitUsd: 50, ownKeyUsd: 3.5, platformUsd: 1 },
+			purchaseLimit: { source: "new", limitUsd: 250, roomUsd: 100 },
 			repos: [{ fullName: "octo/app", active: true, monthUsd: 4.5 }],
 			reposPartial: false,
 			audit: [
@@ -209,7 +215,29 @@ describe("formatAdmin", () => {
 		expect(text).toContain("Plan: comp, comp with no end");
 		expect(text).toContain("Credits: $5.00 purchased, $2.00 allowance, starter granted");
 		expect(text).toContain("Budget: $50.00 (custom)");
+		expect(text).toContain("Purchase limit: $250.00 a month (new account), $100.00 left");
 		expect(text).toContain("octo/app  $4.50 this month");
 		expect(text).toContain('codepanel admin undo k20 --reason "<why>"');
 	});
+});
+
+test("the CLI runs a purchase-limit command against the API and prints its result", async () => {
+	const { execute, format } = await import("./run");
+	const requests: string[] = [];
+	const written = { auditId: "k1", applied: true, before: "b", after: "a", undo: null };
+	const client = {
+		request: async (method: string, path: string) => {
+			requests.push(`${method} ${path}`);
+			return written;
+		},
+	};
+	const command = {
+		kind: "admin.purchaseLimit",
+		login: "bob",
+		monthlyUsd: 500,
+		reason: "r",
+	} as const;
+	const result = await execute(command, client as never);
+	expect(requests).toEqual(["POST /admin/users/purchase-limit"]);
+	expect(format(command, result)).toContain("Audit id: k1");
 });

@@ -1,5 +1,5 @@
 /** `codepanel admin evals`, printed as a summary; --json prints the whole response. */
-import type { AdminEvals, AdminEvalWorkflow } from "../lib/adminClient";
+import type { AdminEvals, AdminEvalWorkflow } from "@codepanel/client/adminClient";
 
 const DATE_TIME_CHARS = 16;
 const when = (ms: number) => new Date(ms).toISOString().slice(0, DATE_TIME_CHARS).replace("T", " ");

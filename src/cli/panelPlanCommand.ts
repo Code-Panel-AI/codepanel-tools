@@ -3,7 +3,7 @@
  * POST /panels/apply and /panels/restore). The text form lists the seats and
  * the estimate; --json prints the whole answer, including apply's undo.
  */
-import type { CodePanelClient, PanelApplied, PanelRecommendation } from "../lib/client";
+import type { CodePanelClient, PanelApplied, PanelRecommendation } from "@codepanel/client/client";
 import {
 	applyPanel,
 	type GoalLevel,
@@ -11,7 +11,7 @@ import {
 	type PanelUndo,
 	recommendPanel,
 	restorePanel,
-} from "../lib/panelPlanClient";
+} from "@codepanel/client/panelPlanClient";
 import { readSource } from "./input";
 import { type Reader, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
@@ -103,6 +103,7 @@ function formatRecommendation(r: PanelRecommendation): string {
 				]
 			: []),
 		r.estimate.note,
+		...(r.changes ?? []),
 		...r.budget.changes.map((c) => `  ${c}`),
 	];
 	if (r.budget.fits === false) lines.push(`Still over $${r.budget.maxUsdPerPr} a pull request.`);

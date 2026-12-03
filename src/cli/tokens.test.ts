@@ -104,10 +104,12 @@ const PLACEHOLDERS: Record<string, string> = {
 	"owner/name#123": "acme/app#12",
 	"owner/name": "acme/app",
 	findingId: "abc123",
+	"runId:interruptId": "r1:i1",
 	F3: "F3",
 	L3: "L3",
 	file: "notes.md",
 	commit: "abc1234",
+	"head-sha": "a".repeat(40),
 	NAME: "REVIEW_REVIEWER_TOOLS",
 	e: "high",
 	r: "false_positive",
@@ -120,6 +122,8 @@ const PLACEHOLDERS: Record<string, string> = {
 	p: "x",
 	m: "x",
 	text: "x",
+	json: '{"include":["src/**"],"exclude":[]}',
+	"rules-json": "[]",
 	name: "x",
 	site_url: "https://x.convex.site",
 };
@@ -137,10 +141,16 @@ function usageLines(): string[] {
 	return joined.split("\n").filter((l) => l.startsWith("  codepanel "));
 }
 
+const MAX_NESTING = 5;
+
 function invocations(line: string, withOptional: boolean): string[] {
 	let text = (line.trim().split(" | ")[0] ?? "").replace(/^codepanel /, "");
 	text = withOptional ? text.replace(/[[\]]/g, "") : text.replace(/\[[^[\]]*\]/g, "");
-	while (text.includes("[")) text = text.replace(/\[[^[\]]*\]/g, "");
+	// Bounded: a usage line with an unclosed bracket (an alternative split at " | ") fails, not hangs.
+	for (let depth = 0; text.includes("[") && depth < MAX_NESTING; depth++) {
+		text = text.replace(/\[[^[\]]*\]/g, "");
+	}
+	if (text.includes("[")) throw new Error(`unbalanced brackets in usage: ${line}`);
 	return text
 		.split(/\s+/)
 		.filter(Boolean)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AdminRepos } from "../lib/adminClient";
+import type { AdminRepos } from "@codepanel/client/adminClient";
 import { formatAdmin } from "./adminCommand";
 
 const T = Date.parse("2026-10-18T12:00:00Z");

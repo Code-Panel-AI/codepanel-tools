@@ -5,8 +5,8 @@ type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 /**
  * A callback that sends MCP progress notifications for the running call, or
- * undefined if the client did not ask for them. Clients that reset their tool
- * timeout on progress stay patient through a long `wait_for_review`.
+ * undefined if the client did not ask for them. It shows the call is alive; it does not lift
+ * the wait cap, since a client resets its timeout on progress only if it opted in.
  */
 export function progressReporter(extra: Extra): ((message: string) => void) | undefined {
 	const token = extra._meta?.progressToken;

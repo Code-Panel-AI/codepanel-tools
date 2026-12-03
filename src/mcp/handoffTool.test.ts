@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
+import { CodePanelClient } from "@codepanel/client/client";
+import { HANDOFF_TOOLS } from "@codepanel/mcp-tools/handoffTool";
 import { parseArgs } from "../cli/args";
 import { execute } from "../cli/run";
-import { CodePanelClient } from "../lib/client";
-import { HANDOFF_TOOLS } from "./handoffTool";
 
 test("CLI and MCP forward explicit code authorship without replacing it with the submitter", async () => {
 	const requests: unknown[] = [];

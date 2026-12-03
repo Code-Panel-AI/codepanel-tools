@@ -6,7 +6,11 @@
  *   codepanel learn <owner/name> <text...> [--scope p] [--pr n] [--agent a]
  *   codepanel learning <owner/name> L3 up|down [--reason r] [--note n] [--pr n] [--agent a]
  */
-import { FEEDBACK_REASONS, type FeedbackRating, type FeedbackReason } from "../lib/client";
+import {
+	FEEDBACK_REASONS,
+	type FeedbackRating,
+	type FeedbackReason,
+} from "@codepanel/client/client";
 import { type KnowledgeCommand, parseKnowledge } from "./knowledgeArgs";
 import { noExtra, repoArg } from "./tokens";
 import { UsageError } from "./usageError";

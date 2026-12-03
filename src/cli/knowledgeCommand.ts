@@ -2,7 +2,7 @@
  * Run and print the `knowledge` commands: the one place the CLI reads a
  * Markdown file or stdin.
  */
-import type { CodePanelClient, Knowledge, KnowledgeReplaced } from "../lib/client";
+import type { CodePanelClient, Knowledge, KnowledgeReplaced } from "@codepanel/client/client";
 import { readSource } from "./input";
 import type { KnowledgeCommand } from "./knowledgeArgs";
 

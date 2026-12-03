@@ -16,7 +16,7 @@ import * as childProcess from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { sharedAbsenceMemory } from "../src/lib/waitMessages";
+import { sharedAbsenceMemory } from "../packages/client/src/waitMessages";
 
 /** Commands that hand a link to the desktop's browser. */
 const OPENERS = new Set([
@@ -89,6 +89,8 @@ for (const name of ENV_TO_CLEAR) delete process.env[name];
 const configHome = mkdtempSync(join(tmpdir(), "codepanel-test-config-"));
 process.env.CODEPANEL_CONFIG_DIR = join(configHome, "codepanel");
 process.env.XDG_CONFIG_HOME = configHome;
+// No local runner here, so no test finds or wakes the developer's own (packages/client/src/localRunner.ts).
+process.env.CODEPANEL_RUNNER_DIR = join(configHome, "runner");
 
 process.on("exit", () => rmSync(configHome, { recursive: true, force: true }));
 

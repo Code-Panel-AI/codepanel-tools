@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AdminHandled, AdminInbox } from "../lib/adminClient";
+import type { AdminHandled, AdminInbox } from "@codepanel/client/adminClient";
 import { formatAdmin } from "./adminCommand";
 
 const T = Date.parse("2026-10-18T12:00:00Z");

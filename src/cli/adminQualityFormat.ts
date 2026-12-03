@@ -1,5 +1,5 @@
 /** `codepanel admin quality`, printed as a summary; --json prints the whole response. */
-import type { AdminQuality, AdminVerified } from "../lib/adminClient";
+import type { AdminQuality, AdminVerified } from "@codepanel/client/adminClient";
 
 const DATE_TIME_CHARS = 16;
 const PERCENT = 100;

@@ -1,9 +1,10 @@
 /**
  * Review commands: `review`, `sessions`, `session`, `findings`, `rounds`.
  */
-import { DISMISS_REASONS, type DismissReason } from "../lib/client";
+import { DISMISS_REASONS, type DismissReason } from "@codepanel/client/client";
 import type { LocalReviewCommand } from "./localReview";
-import { MAX_ROUNDS, noExtra, prArg, type Reader, repoArg } from "./tokens";
+import type { LocalSubmitCommand } from "./localSubmit";
+import { MAX_ROUNDS, noExtra, prArg, prNumber, type Reader, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
 export type ReviewCommand =
@@ -20,6 +21,7 @@ export type ReviewCommand =
 			traceparent?: string;
 	  }
 	| LocalReviewCommand
+	| LocalSubmitCommand
 	| { kind: "sessions"; repo?: string; status?: "active" | "completed" | "all"; limit?: number }
 	| { kind: "session"; id: string }
 	| { kind: "findings"; repo: string; pr: number; all: boolean }
@@ -37,13 +39,40 @@ export type ReviewCommand =
 /** Flags of a panel review that a local brief has no use for. */
 const NOT_LOCAL = ["trigger", "wait", "panel", "timeout", "sha", "traceparent"];
 
+/** `review --local --submit <file|-> [owner/name[#123]] [--sha s] [--agent a]`: send its result. */
+function parseLocalSubmit(source: string, positionals: string[], r: Reader): LocalSubmitCommand {
+	if (r.flag("paths") !== undefined) throw new UsageError("--paths does not go with --submit");
+	const [first, ...extra] = positionals;
+	noExtra(extra);
+	const pr = /#(\d+)$/.exec(first ?? "")?.[1];
+	const sha = r.flag("sha");
+	if (sha !== undefined && !/^[0-9a-f]{40}$/i.test(sha)) {
+		throw new UsageError("--sha must be the full 40-character commit sha");
+	}
+	return {
+		kind: "review.local.submit",
+		source,
+		...(first === undefined ? {} : { repo: repoArg(first.replace(/#\d+$/, "")) }),
+		...(pr === undefined ? {} : { pr: prNumber(pr) }),
+		...(sha === undefined ? {} : { sha }),
+		...(r.flag("agent") === undefined ? {} : { agent: r.flag("agent") }),
+	};
+}
+
 /** `review --local [owner/name] [--paths a,b]`: the brief, not a review. */
-function parseLocalReview(positionals: string[], r: Reader): LocalReviewCommand {
+function parseLocalReview(
+	positionals: string[],
+	r: Reader,
+): LocalReviewCommand | LocalSubmitCommand {
+	const submit = r.flag("submit");
 	for (const name of NOT_LOCAL) {
+		// --sha names the commit a submitted review is of.
+		if (name === "sha" && submit !== undefined) continue;
 		if (r.bool(name) || r.flag(name) !== undefined) {
 			throw new UsageError(`--${name} does not go with --local`);
 		}
 	}
+	if (submit !== undefined) return parseLocalSubmit(r.required("submit"), positionals, r);
 	const [first, ...extra] = positionals;
 	noExtra(extra);
 	const repo = first === undefined ? undefined : repoArg(first.replace(/#\d+$/, ""));

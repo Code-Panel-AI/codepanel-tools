@@ -1,8 +1,18 @@
 /**
  * `codepanel review`: show a review, trigger one, or wait for it to finish.
  */
-import type { CodePanelClient, Question, ReviewSnapshot, TriggerResult } from "../lib/client";
-import { triggerAndWait, type WaitOptions, type WaitResult, waitForReview } from "../lib/wait";
+import type {
+	CodePanelClient,
+	Question,
+	ReviewSnapshot,
+	TriggerResult,
+} from "@codepanel/client/client";
+import {
+	triggerAndWait,
+	type WaitOptions,
+	type WaitResult,
+	waitForReview,
+} from "@codepanel/client/wait";
 import type { Command } from "./args";
 import type { GitRunner } from "./localReview";
 
@@ -63,12 +73,14 @@ export function formatReview(r: ReviewSnapshot): string {
 	const next = r.payload?.nextAction ? [nextActionLine(r.payload.nextAction)] : [];
 	const stepBack = r.payload?.stepBack ? [stepBackLine(r.payload.stepBack)] : [];
 	const convergence = r.payload?.convergence ? [convergenceLine(r.payload.convergence)] : [];
+	const failing = (r.payload?.failingReviewers ?? []).map(failingLine);
 	return [
 		head,
 		formatRounds(r.rounds, r.payload?.nextRound),
 		formatGate(r.gate),
 		...verdict,
 		...next,
+		...failing,
 		...stepBack,
 		...convergence,
 		...findingLines(r),
@@ -79,6 +91,16 @@ export function formatReview(r: ReviewSnapshot): string {
 function nextActionLine(next: NonNullable<Payload["nextAction"]>): string {
 	const refs = next.refs.length > 0 ? ` ${next.refs.join(", ")}` : "";
 	return `Next: ${next.action}${refs} (${next.reason}).`;
+}
+
+/** As the review comment clips a provider's error. */
+const MAX_REASON_CHARS = 200;
+
+/** payload.failingReviewers: a seat that keeps failing, and who can fix it. */
+function failingLine(s: NonNullable<Payload["failingReviewers"]>[number]): string {
+	const off = s.keyTurnedOffAt === null ? "" : ", now skipped";
+	const reason = s.reason.replace(/\s+/g, " ").trim().slice(0, MAX_REASON_CHARS);
+	return `Failing: ${s.name} (${s.modelId}) ${s.consecutiveFailures} rounds in a row${off}: ${reason}. Fix: ${s.fix}.`;
 }
 
 /** payload.stepBack: advice only; the Next line is still what to do. */
@@ -107,9 +129,13 @@ const STATUS_PROBLEM = {
 /** Whether the pull request is blocked, and on what, so an agent knows when it is done. */
 function formatGate(gate: ReviewSnapshot["gate"]): string {
 	if (gate.level === "off") return "Gate: off.";
-	const line = gate.blocking
-		? `Gate: blocking until fixed or answered with /feedback: ${gate.unanswered.join(", ")}.`
-		: "Gate: passing; every gated finding is fixed or answered.";
+	const settling = gate.settling ?? [];
+	const line =
+		gate.blocking && gate.unanswered.length === 0 && settling.length > 0
+			? `Gate: pending until the fix rated fixed is pushed: ${settling.join(", ")}.`
+			: gate.blocking
+				? `Gate: blocking until fixed or answered with /feedback: ${gate.unanswered.join(", ")}.`
+				: "Gate: passing; every gated finding is fixed or answered.";
 	if (gate.status === undefined || gate.status === "posted") return line;
 	return `${line} ${STATUS_PROBLEM[gate.status]}, so this is the only gate.`;
 }
@@ -169,6 +195,7 @@ export function formatWait(result: WaitResult): string {
 		}
 		case "timeout":
 		case "no_review":
+		case "refused":
 			return result.message;
 		case "aborted":
 			return "Stopped waiting.";
@@ -181,6 +208,8 @@ export const REVIEW_EXIT = {
 	failed: 1,
 	timeout: 3,
 	gateBlocking: 4,
+	/** CodePanel refused to review the head: review it locally and carry on. */
+	refused: 5,
 	interrupted: 130,
 } as const;
 
@@ -192,7 +221,8 @@ function questionExitCode(q: Question): number {
 
 /**
  * 0 for a finished review the gate passes, 4 when the gate still blocks, 1
- * for a failed round or none, 3 for a timeout, 130 for Ctrl-C. `ask` exits 1
+ * for a failed round or none, 3 for a timeout, 5 when CodePanel refused to
+ * review the head (review it locally), 130 for Ctrl-C. `ask` exits 1
  * when the question failed and 3 while it is still pending.
  */
 export function exitCodeFor(command: Command, result: unknown): number {
@@ -205,6 +235,8 @@ export function exitCodeFor(command: Command, result: unknown): number {
 			return r.review.gate.blocking ? REVIEW_EXIT.gateBlocking : REVIEW_EXIT.done;
 		case "timeout":
 			return REVIEW_EXIT.timeout;
+		case "refused":
+			return REVIEW_EXIT.refused;
 		case "aborted":
 			return REVIEW_EXIT.interrupted;
 		default:

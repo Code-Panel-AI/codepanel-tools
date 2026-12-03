@@ -56,7 +56,9 @@ request.
    - The loop, in five rules:
      a. Run the repository's checks (tests, lint, typecheck) before every push,
         and never push red for CodePanel to find.
-     b. One push per round: fix or rate every open finding, then push once.
+     b. One push per round: fix or rate every open finding, then push once,
+        and never while a round is running on the head (nextAction wait): the
+        push stands that round down after its reviewers were paid.
      c. Stop at green. With nothing blocking, rate what is open and stop; a
         push after green costs a full round on both sides. Never push for
         suggestions alone.

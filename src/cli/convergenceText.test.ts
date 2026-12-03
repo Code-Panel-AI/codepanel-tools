@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Quality } from "../lib/client";
+import type { Quality } from "@codepanel/client/client";
 import { formatConvergence } from "./convergenceText";
 
 type Convergence = Quality["convergence"];

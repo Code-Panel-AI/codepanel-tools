@@ -21,14 +21,15 @@ because provider keys and spending limits are never entered through an agent.
    ```
 
    In Claude Code use either that command or the plugin below, not both: the
-   plugin adds the same server plus two skills in one step.
+   plugin adds the same server plus three skills in one step: the review loop,
+   the agent app (start a task, wait on its run, answer it, read the diff) and setup.
 
    ```bash
    claude plugin marketplace add Code-Panel-AI/codepanel-tools
    claude plugin install codepanel@codepanel
    ```
 
-   Codex, Cursor, VS Code and other clients: [Connect your coding agent](https://codepanel.ai/docs/coding-agents).
+   Codex, Cursor, Gemini CLI, VS Code: one command each in [Install in one command](https://codepanel.ai/docs/install).
    Other agents can load the skills with `npx skills add Code-Panel-AI/codepanel-tools`.
 2. **Set the repository up.** Run `/codepanel:codepanel-setup` (the
    `codepanel-setup` skill) to write `.codepanel/rules.md` from the repo's

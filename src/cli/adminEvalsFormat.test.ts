@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AdminEvals } from "../lib/adminClient";
+import type { AdminEvals } from "@codepanel/client/adminClient";
 import { formatAdmin } from "./adminCommand";
 
 const command = { kind: "admin.report", report: "evals" } as const;

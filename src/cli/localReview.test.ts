@@ -4,7 +4,7 @@ import {
 	type CodePanelClient,
 	MAX_BRIEF_PATHS,
 	type ReviewBrief,
-} from "../lib/client";
+} from "@codepanel/client/client";
 import { parseArgs, UsageError } from "./args";
 import {
 	executeLocalReview,

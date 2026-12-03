@@ -4,7 +4,7 @@
  * (GET /api/v1/quality). --json prints every segment; the text form prints the
  * rows an agent or person compares first.
  */
-import type { CodePanelClient, Quality } from "../lib/client";
+import type { CodePanelClient, Quality } from "@codepanel/client/client";
 import { formatConvergence } from "./convergenceText";
 import { repoArg } from "./knowledgeArgs";
 import { UsageError } from "./usageError";

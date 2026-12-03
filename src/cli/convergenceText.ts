@@ -3,7 +3,7 @@
  * converges, as the few numbers an author agent or a person compares first.
  * --json prints every segment, pipelines included.
  */
-import type { Quality } from "../lib/client";
+import type { Quality } from "@codepanel/client/client";
 import { formatLoop } from "./loopText";
 
 type Segment = Quality["convergence"]["overall"];

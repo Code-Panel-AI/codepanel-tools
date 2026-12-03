@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import childProcess, { execFileSync, execSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { configDir } from "../src/lib/credentials";
+import { configDir } from "../packages/client/src/credentials";
 import { takeEscapes } from "./preload";
 
 test("a real fetch to another host is refused and reported", async () => {

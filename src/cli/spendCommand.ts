@@ -1,6 +1,7 @@
-import type { SpendReport } from "../lib/apiTypes";
-import type { CodePanelClient } from "../lib/client";
-import { getOptimization } from "../lib/optimizationClient";
+import type { SpendReport } from "@codepanel/client/apiTypes";
+import type { CodePanelClient } from "@codepanel/client/client";
+import { formatSpend } from "@codepanel/client/money";
+import { getOptimization } from "@codepanel/client/optimizationClient";
 import { formatPanelPlan } from "./panelPlanCommand";
 import { formatQuality } from "./qualityCommand";
 
@@ -11,17 +12,36 @@ export async function executeSpend(command: SpendCommand, client: CodePanelClien
 	return client.request<SpendReport>("GET", "/spend", { repo: command.repo });
 }
 
-export function formatSpendReport(report: SpendReport): string {
-	const usd = (n: number) => `$${n.toFixed(2)}`;
+const PERCENT = 100;
+
+/** The account's last 30 days and month, the desktop Spend page's figures. */
+function formatAccount(account: SpendReport["account"]): string[] {
+	const { window: w, month } = account;
+	const perMerged =
+		w.usdPerMergedPr === null ? "no PR merged" : `${formatSpend(w.usdPerMergedPr)} per merged PR`;
+	const cache =
+		w.cacheReadShare === null
+			? "no prompt tokens"
+			: `${Math.round(w.cacheReadShare * PERCENT)}% of prompt tokens read from cache, saving ${formatSpend(w.cacheSavedUsd)} at listed prices`;
+	const projected =
+		month.projectedUsd === null ? "" : `, on pace for ${formatSpend(month.projectedUsd)}`;
 	return [
-		`${report.repo}, ${report.month} (UTC): ${usd(report.totalUsd)} recorded model cost, ${report.calls} calls.`,
-		`${usd(report.ownKeyUsd)} on own keys; ${usd(report.creditsUsd)} on CodePanel credits. Subscription fees are separate.`,
+		`Account, last ${w.days} UTC days${account.recordedSince ? ` (kept from ${account.recordedSince})` : ""}: ${formatSpend(w.usd)} (${formatSpend(w.creditsUsd)} credits, ${formatSpend(w.ownKeyUsd)} own keys); ${w.mergedPrs} reviewed PRs merged, ${perMerged}; ${cache}.`,
+		`Account, ${month.month}: ${formatSpend(month.usd)}${projected}.`,
+	];
+}
+
+export function formatSpendReport(report: SpendReport): string {
+	return [
+		`${report.repo}, ${report.month} (UTC): ${formatSpend(report.totalUsd)} recorded model cost, ${report.calls} calls.`,
+		`${formatSpend(report.ownKeyUsd)} on own keys; ${formatSpend(report.creditsUsd)} on CodePanel credits. Subscription fees are separate.`,
 		`Model itemization: ${report.itemizedCalls}/${report.calls} calls${report.complete ? " (complete)" : " (incomplete)"}; ${report.unpricedCalls} unpriced calls.`,
 		...report.byModel.map(
 			(r) =>
-				`  ${r.role} ${r.provider}/${r.modelId}: ${usd(r.usd)}, ${r.calls} calls, ${r.failedCalls} unusable`,
+				`  ${r.role} ${r.provider}/${r.modelId}: ${formatSpend(r.usd)}, ${r.calls} calls, ${r.failedCalls} unusable`,
 		),
 		...report.suggestions.map((s) => `${s.title}: ${s.evidence} ${s.action}`),
+		...formatAccount(report.account),
 		report.nextAction,
 		`Analyze cost and quality together: codepanel optimize ${report.repo} --json`,
 	].join("\n");

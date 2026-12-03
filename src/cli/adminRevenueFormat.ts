@@ -1,5 +1,5 @@
 /** `codepanel admin revenue`, printed as a summary; --json prints the whole response. */
-import type { AdminRevenue } from "../lib/adminClient";
+import type { AdminRevenue } from "@codepanel/client/adminClient";
 
 const DATE_CHARS = 10;
 /** Accounts printed per list; the API returns more and --json prints them all. */

@@ -1,5 +1,5 @@
 /** `codepanel admin inbox`, `handle` and `unhandle`, printed as text; --json prints the whole response. */
-import type { AdminHandled, AdminInbox } from "../lib/adminClient";
+import type { AdminHandled, AdminInbox } from "@codepanel/client/adminClient";
 
 const DATE_TIME_CHARS = 16;
 /** Messages printed; the API returns more and --json prints them all. */

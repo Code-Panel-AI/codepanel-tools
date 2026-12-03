@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ReviewSnapshot } from "../lib/client";
+import type { ReviewSnapshot } from "@codepanel/client/client";
 import { parseArgs } from "./args";
 import { exitCodeFor, formatReview, formatTrigger, REVIEW_EXIT } from "./reviewCommand";
 import { format } from "./run";

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HOSTED_API_URL } from "../lib/clientConfig";
-import { loadCredentials, saveCredentials } from "../lib/credentials";
+import { HOSTED_API_URL } from "@codepanel/client/clientConfig";
+import { loadCredentials, saveCredentials } from "@codepanel/client/credentials";
 import { linkMismatch, resolveUrl, runLogin } from "./login";
 
 const TOKEN = `cpk_${"a".repeat(43)}`;

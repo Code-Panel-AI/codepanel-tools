@@ -2,16 +2,16 @@
  * `codepanel login` and `codepanel logout`: the commands that need no token.
  */
 import { homedir, hostname } from "node:os";
-import { openBrowser } from "../lib/browser";
-import { CodePanelClient } from "../lib/client";
-import { apiUrlFor, HOSTED_API_URL, HOSTED_SITE_URL } from "../lib/clientConfig";
+import { openBrowser } from "@codepanel/client/browser";
+import { CodePanelClient } from "@codepanel/client/client";
+import { apiUrlFor, HOSTED_API_URL, HOSTED_SITE_URL } from "@codepanel/client/clientConfig";
 import {
 	clearCredentials,
 	credentialsPath,
 	loadCredentials,
 	saveCredentials,
-} from "../lib/credentials";
-import { type DeviceCode, type LoginResult, login } from "../lib/deviceLogin";
+} from "@codepanel/client/credentials";
+import { type DeviceCode, type LoginResult, login } from "@codepanel/client/deviceLogin";
 import type { Command } from "./args";
 
 const MS = 1000;

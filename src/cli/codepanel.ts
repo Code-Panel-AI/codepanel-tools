@@ -2,18 +2,18 @@
 /**
  * CodePanel CLI: set up and operate CodePanel without the dashboard.
  *
- *   bun tools/cli/codepanel.ts login                      (codepanel.ai)
- *   bun tools/cli/codepanel.ts login --url https://xyz.convex.site
- *   bun tools/cli/codepanel.ts help
+ *   bun apps/cli/codepanel.ts login                      (codepanel.ai)
+ *   bun apps/cli/codepanel.ts login --url https://codepanel.example.com
+ *   bun apps/cli/codepanel.ts help
  *
  * Or skip login and set CODEPANEL_URL and CODEPANEL_TOKEN (cpk_…).
  * See docs/api-and-agents.md.
  */
-import { adminConfigFromEnv } from "../lib/adminClient";
-import { CodePanelClient } from "../lib/client";
-import { loadCredentials } from "../lib/credentials";
-import { loadConfig } from "../lib/loadConfig";
-import { SERVER_INFO } from "../mcp/shared";
+import { adminConfigFromEnv } from "@codepanel/client/adminClient";
+import { CodePanelClient } from "@codepanel/client/client";
+import { loadCredentials } from "@codepanel/client/credentials";
+import { loadConfig } from "@codepanel/client/loadConfig";
+import { SERVER_INFO } from "@codepanel/mcp-tools/shared";
 import { adminNotice } from "./adminCommand";
 import { parseArgs, USAGE, UsageError } from "./args";
 import { errorText } from "./errorOutput";
@@ -28,7 +28,11 @@ const SIGINT_EXIT_CODE = 130;
  */
 const SIGINT_GRACE_MS = 1000;
 /** How the CLI names itself to the server; it ships with the MCP server, so it shares its version. */
-const CLI_CALLER = { client: "codepanel-cli", pluginVersion: SERVER_INFO.version };
+const CLI_CALLER = {
+	client: "codepanel-cli",
+	pluginVersion: SERVER_INFO.version,
+	surface: "cli",
+} as const;
 
 async function main(argv: string[]): Promise<number> {
 	let parsed: ReturnType<typeof parseArgs>;

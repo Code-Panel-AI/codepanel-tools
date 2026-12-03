@@ -3,7 +3,7 @@
  * side of the review loop, by the guidance it was given. --json prints every
  * field, the clients included.
  */
-import type { Quality } from "../lib/client";
+import type { Quality } from "@codepanel/client/client";
 
 type Loop = NonNullable<Quality["convergence"]["loop"]>;
 type Segment = Loop["overall"];

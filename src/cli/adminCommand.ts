@@ -16,7 +16,7 @@ import type {
 	AdminUserDetail,
 	AdminUserList,
 	AdminWrite,
-} from "../lib/adminClient";
+} from "@codepanel/client/adminClient";
 import type { AdminCommand } from "./adminArgs";
 import { formatEvals } from "./adminEvalsFormat";
 import { formatHandled, formatInbox } from "./adminInboxFormat";
@@ -50,6 +50,10 @@ export function executeAdmin(command: AdminCommand, admin: AdminClient): Promise
 		case "admin.budget": {
 			const { kind: _, ...args } = command;
 			return admin.budget(args);
+		}
+		case "admin.purchaseLimit": {
+			const { kind: _, ...args } = command;
+			return admin.purchaseLimit(args);
 		}
 		case "admin.undo":
 			return admin.undo({ auditId: command.auditId, reason: command.reason });
@@ -140,6 +144,13 @@ function budgetLine(b: AdminUserDetail["budget"]): string {
 	return `Budget: ${limit}; this month ${usd(b.ownKeyUsd)} own keys, ${usd(b.platformUsd)} on credits`;
 }
 
+const PURCHASE_SOURCES = { plan: "plan", new: "new account", custom: "operator" } as const;
+
+function purchaseLimitLine(p: AdminUserDetail["purchaseLimit"]): string {
+	if (p === null) return "Purchase limit: none (no plan)";
+	return `Purchase limit: ${usd(p.limitUsd)} a month (${PURCHASE_SOURCES[p.source]}), ${usd(p.roomUsd)} left`;
+}
+
 function formatUser(d: AdminUserDetail): string {
 	const c = d.credits;
 	const repos = d.repos.map(
@@ -155,6 +166,7 @@ function formatUser(d: AdminUserDetail): string {
 		planLine(d),
 		`Credits: ${usd(c.topupUsd)} purchased, ${usd(c.allowanceUsd)} allowance${c.starterGranted ? ", starter granted" : ""}`,
 		budgetLine(d.budget),
+		purchaseLimitLine(d.purchaseLimit),
 		...(repos.length ? ["Repos:", ...repos] : ["Repos: none"]),
 		...(d.reposPartial ? ["  (more repos not shown)"] : []),
 		...(audit.length ? ["Operator actions:", ...audit] : []),

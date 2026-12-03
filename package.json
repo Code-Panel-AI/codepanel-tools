@@ -1,6 +1,6 @@
 {
 	"name": "codepanel",
-	"version": "0.3.0",
+	"version": "0.6.0",
 	"description": "Agent-to-agent AI pull request review: a panel of models reviews the PR, then your coding agent reads each finding over MCP, fixes or rebuts it, and rates it.",
 	"keywords": [
 		"code-review",
@@ -29,13 +29,17 @@
 	},
 	"files": [
 		"src",
-		"!src/**/*.test.ts",
+		"packages",
+		"!**/*.test.ts",
 		"README.md",
 		"LICENSE"
 	],
 	"engines": {
 		"bun": ">=1.3"
 	},
+	"workspaces": [
+		"packages/*"
+	],
 	"scripts": {
 		"codepanel": "bun src/cli/codepanel.ts",
 		"mcp": "bun src/mcp/server.ts",
@@ -43,11 +47,13 @@
 		"test": "bun test"
 	},
 	"dependencies": {
-		"@modelcontextprotocol/sdk": "^1.32.1",
-		"zod": "^4.6.7"
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"zod": "^4.6.7",
+		"@codepanel/client": "workspace:*",
+		"@codepanel/mcp-tools": "workspace:*"
 	},
 	"devDependencies": {
-		"@types/bun": "^1.4.3",
+		"@types/bun": "^1.4.5",
 		"typescript": "~7.0.2"
 	}
 }

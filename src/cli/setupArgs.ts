@@ -2,14 +2,20 @@
  * Repository and panel commands: `codepanel repos …` and `codepanel panel …`.
  */
 import {
+	type CrossFamilySetting,
 	type EscalationSetting,
 	GATE_LEVELS,
 	type GateLevel,
 	type ReasoningEffort,
 	type ReviewSwitchesUpdate,
-} from "../lib/client";
+} from "@codepanel/client/client";
 import { type PanelPlanCommand, parsePanelPlan } from "./panelPlanCommand";
-import { escalationFlag, type SettingsCommand, switchesFlag } from "./settingsCommand";
+import {
+	crossFamilyFlag,
+	escalationFlag,
+	type SettingsCommand,
+	switchesFlag,
+} from "./settingsCommand";
 import { MAX_ROUNDS, noExtra, type Reader, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -23,6 +29,7 @@ export type SetupCommand =
 			autoReview?: boolean;
 			maxAutoRounds?: number | null;
 			botMaxRounds?: number | null;
+			trustedBotAuthors?: string[] | null;
 			stepBackAfterRounds?: number | null;
 			panelId?: string | null;
 			gate?: GateLevel;
@@ -30,9 +37,12 @@ export type SetupCommand =
 			inlineSuggestions?: boolean;
 			reviewSwitches?: ReviewSwitchesUpdate;
 			escalation?: EscalationSetting | null;
+			crossFamilyReview?: CrossFamilySetting | null;
+			autoApproveOnPass?: boolean;
 	  }
-	| { kind: "panel" }
+	| { kind: "panel"; repo?: string; panelId?: string }
 	| { kind: "panel.roles" }
+	| { kind: "panel.tools"; repo?: string }
 	| {
 			kind: "panel.addReviewer";
 			panelId?: string;
@@ -42,15 +52,19 @@ export type SetupCommand =
 			reasoningEffort?: ReasoningEffort;
 			name?: string;
 			systemPrompt?: string;
+			pathScope?: { include: string[]; exclude: string[] } | null;
 	  }
 	| { kind: "panel.removeReviewer"; panelId?: string; agentId: string }
 	| {
 			kind: "panel.updateMember";
 			agentId: string;
+			name?: string;
+			instructions?: string;
 			provider?: string;
 			modelId?: string;
 			reasoningEffort?: ReasoningEffort;
 			systemPrompt?: string;
+			pathScope?: { include: string[]; exclude: string[] } | null;
 	  }
 	| {
 			kind: "panel.orchestrator";
@@ -101,6 +115,18 @@ function gateLevel(value: string | undefined): GateLevel | undefined {
 	return value as GateLevel;
 }
 
+/** `--trusted-bots a[bot],b[bot]`, or `none` to trust none; the server checks each login. */
+function trustedBotsFlag(value: string | undefined): string[] | null | undefined {
+	if (value === undefined) return undefined;
+	if (value.trim() === "none") return null;
+	const logins = value
+		.split(",")
+		.map((login) => login.trim())
+		.filter(Boolean);
+	if (logins.length === 0) throw new UsageError("--trusted-bots takes <login[bot],...> or none");
+	return logins;
+}
+
 export function parseRepos(
 	sub: string | undefined,
 	args: string[],
@@ -122,6 +148,7 @@ export function parseRepos(
 				autoReview: onOff("auto-review", r.flag("auto-review")),
 				maxAutoRounds: roundsFlag(r, "max-auto-rounds", 1, "none"),
 				botMaxRounds: roundsFlag(r, "bot-max-rounds", 0, "default"),
+				trustedBotAuthors: trustedBotsFlag(r.flag("trusted-bots")),
 				stepBackAfterRounds: roundsFlag(r, "step-back-after-rounds", 0, "default"),
 				panelId: panel === "none" ? null : panel,
 				gate: gateLevel(r.flag("gate")),
@@ -129,6 +156,8 @@ export function parseRepos(
 				agentFiles: onOff("agent-files", r.flag("agent-files")),
 				reviewSwitches: switchesFlag(r.flag("switches")),
 				escalation: escalationFlag(r),
+				crossFamilyReview: crossFamilyFlag(r),
+				autoApproveOnPass: onOff("auto-approve", r.flag("auto-approve")),
 			};
 		}
 		case "switches":
@@ -143,6 +172,28 @@ export function parseRepos(
  * model is suggested on the role's tier unless --provider or --model is given.
  * Without one, both are required, as before roles existed.
  */
+function pathScopeFlag(r: Reader) {
+	const raw = r.flag("path-scope");
+	if (raw === undefined) return undefined;
+	try {
+		const value: unknown = JSON.parse(raw);
+		if (value === null) return null;
+		if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+		const scope = value as Record<string, unknown>;
+		if (Object.keys(scope).some((k) => k !== "include" && k !== "exclude")) throw new Error();
+		const include = scope.include ?? [],
+			exclude = scope.exclude ?? [];
+		if (
+			!Array.isArray(include) ||
+			!Array.isArray(exclude) ||
+			[...include, ...exclude].some((p) => typeof p !== "string")
+		)
+			throw new Error();
+		return { include: include as string[], exclude: exclude as string[] };
+	} catch {
+		throw new UsageError('--path-scope must be JSON {"include":["src/**"],"exclude":[]} or null');
+	}
+}
 function parseAddReviewer(r: Reader): SetupCommand {
 	const role = r.flag("role");
 	const provider = role ? r.flag("provider") : r.required("provider");
@@ -157,6 +208,7 @@ function parseAddReviewer(r: Reader): SetupCommand {
 		reasoningEffort: r.effort(),
 		name: r.flag("name"),
 		systemPrompt: r.flag("prompt"),
+		pathScope: pathScopeFlag(r),
 	};
 }
 
@@ -166,7 +218,9 @@ export function parsePanel(args: string[], r: Reader): SetupCommand | PanelPlanC
 	noExtra(extra);
 	switch (sub) {
 		case undefined:
-			return { kind: "panel" };
+			return { kind: "panel", repo: r.flag("repo"), panelId: r.flag("panel") };
+		case "tools":
+			return { kind: "panel.tools", repo: r.flag("repo") };
 		case "roles":
 			return { kind: "panel.roles" };
 		case "add-reviewer":
@@ -185,10 +239,13 @@ export function parsePanel(args: string[], r: Reader): SetupCommand | PanelPlanC
 			return {
 				kind: "panel.updateMember",
 				agentId: r.reviewerId(),
+				name: r.flag("name"),
+				instructions: r.flag("instructions"),
 				provider: r.flag("provider"),
 				modelId: r.flag("model"),
 				reasoningEffort: r.effort(),
 				systemPrompt: r.flag("prompt"),
+				pathScope: pathScopeFlag(r),
 			};
 		case "orchestrator":
 			return {

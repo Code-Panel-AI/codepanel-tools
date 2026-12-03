@@ -1,10 +1,13 @@
 /**
  * `codepanel admin ...`: the operator commands (adminCommand.ts runs them).
- * They need an admin token, see tools/lib/adminClient.ts.
+ * They need an admin token, see packages/client/src/adminClient.ts.
  */
-import type { AdminFeedbackTopic, MonthlyBudget } from "../lib/adminClient";
+import type { AdminFeedbackTopic, MonthlyBudget } from "@codepanel/client/adminClient";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
+
+/** The server's MAX_PURCHASE_LIMIT_USD; the CLI imports no runtime code from convex/. */
+const MAX_PURCHASE_LIMIT_USD = 25_000;
 
 export type AdminReportName =
 	| "system"
@@ -12,6 +15,7 @@ export type AdminReportName =
 	| "revenue"
 	| "reviews"
 	| "repos"
+	| "agents"
 	| "models"
 	| "quality"
 	| "evals";
@@ -26,6 +30,7 @@ export type AdminCommand =
 	| { kind: "admin.uncomp"; login: string; reason: string }
 	| { kind: "admin.credit"; login: string; amountUsd: number; requestId: string; reason: string }
 	| { kind: "admin.budget"; login: string; monthlyBudgetUsd: MonthlyBudget; reason: string }
+	| { kind: "admin.purchaseLimit"; login: string; monthlyUsd: number | "default"; reason: string }
 	| { kind: "admin.undo"; auditId: string; reason: string }
 	| { kind: "admin.refreshModels"; reason: string }
 	| { kind: "admin.alertTest"; reason: string }
@@ -83,6 +88,17 @@ function budgetValue(text: string | undefined): MonthlyBudget {
 	return usd;
 }
 
+function purchaseLimitValue(text: string | undefined): number | "default" {
+	if (text === "default") return "default";
+	const usd = amount(text, "the purchase limit (or default)");
+	if (usd < 0) throw new UsageError("the purchase limit cannot be negative");
+	if (!Number.isInteger(usd)) throw new UsageError("the purchase limit must be whole dollars");
+	if (usd > MAX_PURCHASE_LIMIT_USD) {
+		throw new UsageError(`the purchase limit is at most ${MAX_PURCHASE_LIMIT_USD}`);
+	}
+	return usd;
+}
+
 function topicFlag(r: FlagReader): AdminFeedbackTopic | undefined {
 	const value = r.flag("topic");
 	if (value === undefined) return undefined;
@@ -104,6 +120,7 @@ export function parseAdmin(rest: string[], r: FlagReader): AdminCommand {
 		case "revenue":
 		case "reviews":
 		case "repos":
+		case "agents":
 		case "models":
 		case "quality":
 		case "evals":
@@ -140,6 +157,17 @@ export function parseAdmin(rest: string[], r: FlagReader): AdminCommand {
 				kind: "admin.budget",
 				login,
 				monthlyBudgetUsd: budgetValue(value),
+				reason: r.required("reason"),
+			};
+		}
+		case "purchase-limit": {
+			const [login, value, ...extra] = args;
+			noExtra(extra);
+			if (!login) throw new UsageError("expected a GitHub login");
+			return {
+				kind: "admin.purchaseLimit",
+				login,
+				monthlyUsd: purchaseLimitValue(value),
 				reason: r.required("reason"),
 			};
 		}

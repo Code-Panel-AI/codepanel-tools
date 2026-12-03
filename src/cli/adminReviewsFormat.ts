@@ -1,5 +1,5 @@
 /** `codepanel admin reviews` and `admin release`, printed as summaries; --json prints the whole response. */
-import type { AdminRelease, AdminReviewRound, AdminReviews } from "../lib/adminClient";
+import type { AdminRelease, AdminReviewRound, AdminReviews } from "@codepanel/client/adminClient";
 
 const DATE_TIME_CHARS = 16;
 /** Rounds printed per list; the API returns more and --json prints them all. */

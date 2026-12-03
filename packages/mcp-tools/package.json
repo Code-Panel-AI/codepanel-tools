@@ -1,0 +1,13 @@
+{
+	"name": "@codepanel/mcp-tools",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"dependencies": {
+		"@codepanel/client": "workspace:*",
+		"zod": "^4.6.7"
+	}
+}
