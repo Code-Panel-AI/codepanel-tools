@@ -10,8 +10,10 @@
 import { z } from "zod";
 import { RUN_ATTENTION } from "../../client/src/agentLiterals";
 import type { Inbox, InboxAnswered, InboxDismissed } from "../../client/src/apiTypes";
+import { INBOX_KEY_LENGTH, MAX_KNOWN_KEYS, waitForInbox } from "../../client/src/waitInbox";
 import { INBOX_RECOVERY, READ_RECOVERY } from "./agentAppRecovery";
 import { interruptView } from "./autopilotRunSchemas";
+import { cappedWaitMs, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS } from "./autopilotRunTools";
 import { tool } from "./define";
 
 /** The inbox's item kinds, as convex/autopilot/inboxView.ts lists them. */
@@ -23,6 +25,7 @@ const INBOX_KINDS = [
 	"plan_stop",
 	"owner_end",
 	"rule_off",
+	"key_no_credits",
 ] as const;
 
 /** The most targets one answer_batch call takes (convex/autopilot/inboxActions.ts). */
@@ -81,12 +84,55 @@ export const INBOX_TOOLS = [
 		name: "get_inbox",
 		title: "Get inbox",
 		description:
-			"Use it to see everything across the account's runs that waits on the owner, and settle it in as few calls as possible. Items are sorted by blocks (how many runs each holds up); each has an id, kind (permission|question|review_blocked|budget_stop|plan_stop|owner_end|rule_off), summary, since (epoch ms), targets (each with runId, taskId, interruptId, title, repo, modelId, teamId) and nextAction, the call that settles it: answer_batch for a permission over every target, answer_interrupt for a question, retry_task or dismiss_inbox_item for an ended run (an owner_end with reason runner_lost is a run whose runner stopped answering, which CodePanel ended; retry_task runs it again; a plan_stop needs the account's owner to subscribe first: agent runs need a plan), turning the rule back on (dashboard or CLI) for a rule_off item (an autopilot rule CodePanel turned off after 3 failed tasks; its id is rule:<ruleId> and it has no targets). cut: true means more interrupts wait than one read holds; settle these and read again. stats: running, queued and waiting tasks, succeededToday, mergeRate of the latest agent pull requests (null with none closed), and spentTodayUsd against dayCapUsd.",
+			"Use it to see everything across the account's runs that waits on the owner, and settle it in as few calls as possible. Items are sorted by blocks (how many runs each holds up); each has an id, kind (permission|question|review_blocked|budget_stop|plan_stop|owner_end|rule_off|key_no_credits), summary, since (epoch ms), targets (each with runId, taskId, interruptId, title, repo, modelId, teamId) and nextAction, the call that settles it: answer_batch for a permission over every target, answer_interrupt for a question, retry_task or dismiss_inbox_item for an ended run (an owner_end with reason runner_lost is a run whose runner stopped answering, which CodePanel ended; retry_task runs it again; a plan_stop needs the account's owner to subscribe first: agent runs need a plan), turning the rule back on (dashboard or CLI) for a rule_off item (an autopilot rule CodePanel turned off after 3 failed tasks; its id is rule:<ruleId> and it has no targets), and for a key_no_credits item (an own provider key whose account ran out of credits, id key:<provider>, no targets) adding credits with that provider or moving the seats on it to CodePanel credits or another provider (update_reviewer); it leaves once a call on the key succeeds, or after a day. cut: true means more interrupts wait than one read holds; settle these and read again. stats: running, queued and waiting tasks, succeededToday, mergeRate of the latest agent pull requests (null with none closed), and spentTodayUsd against dayCapUsd.",
 		input: {},
 		output: { items: z.array(item), cut: z.boolean(), stats },
 		writes: false,
 		recover: READ_RECOVERY,
 		run: (c) => c.request<Inbox>("GET", "/inbox"),
+	}),
+	tool({
+		name: "wait_for_inbox",
+		title: "Wait for inbox",
+		description: `Use it in a main session over many runs instead of polling get_inbox: blocks until an item the autopilot could not settle is new. Pass known from the previous call (none at first: returns at once if anything waits). status needs_you: fresh holds the new items (get_inbox's shape plus key); timeout: call again with known. An item left for the owner does not wake you twice. cut: true means more wait than one read holds and a new item past the cut cannot wake you: settle some first. Returns within about ${DEFAULT_WAIT_SECONDS}s by default, capped by the server.`,
+		input: {
+			known: z
+				.array(z.string().max(INBOX_KEY_LENGTH))
+				.max(MAX_KNOWN_KEYS)
+				.optional()
+				.describe("known from the previous call"),
+			timeoutSeconds: z
+				.number()
+				.int()
+				.positive()
+				.max(MAX_WAIT_SECONDS)
+				.optional()
+				.describe(
+					`Seconds to wait, default ${DEFAULT_WAIT_SECONDS}; the server's own cap wins when shorter`,
+				),
+		},
+		output: {
+			status: z.enum(["needs_you", "timeout"]),
+			fresh: z
+				.array(item.extend({ key: z.string() }))
+				.describe("Items not in known, most blocking first"),
+			known: z.array(z.string()).describe("Every waiting item's key: pass it back as known"),
+			waiting: z.number().describe("How many items wait in all, fresh or not"),
+			cut: z.boolean(),
+			stats,
+			waitedMs: z.number(),
+		},
+		writes: false,
+		recover: READ_RECOVERY,
+		run: (c, a, context) =>
+			waitForInbox(c, {
+				known: a.known ?? [],
+				timeoutMs: cappedWaitMs(context, a.timeoutSeconds),
+				signal: context?.signal,
+				progress: context?.progress,
+				sleep: context?.sleep,
+				now: context?.now,
+			}),
 	}),
 	tool({
 		name: "answer_batch",

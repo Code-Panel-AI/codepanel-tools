@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Inbox } from "@codepanel/client/apiTypes";
 import { CodePanelClient } from "@codepanel/client/client";
 import { parseArgs, UsageError } from "./args";
-import { executeInbox, formatInbox } from "./inboxCommand";
+import { executeInbox, formatInbox, type InboxCommand } from "./inboxCommand";
 
 test("inbox answer takes allow or deny and runId:interruptId targets", () => {
 	expect(parseArgs(["inbox"]).command).toEqual({ kind: "inbox" });
@@ -109,5 +109,66 @@ test("inbox prints each item's kind, blocks, summary and targets, then the stats
 	expect(text).toContain("targets r1:i1 r2");
 	expect(text).toContain(
 		"2 running, 1 queued, 1 waiting on you, 3 succeeded today; 50% merged of 4",
+	);
+});
+
+test("inbox --wait takes the known keys and a timeout, and refuses a bad one", () => {
+	expect(parseArgs(["inbox", "--wait"]).command).toEqual({
+		kind: "inbox.wait",
+		known: [],
+		timeoutSeconds: 300,
+	});
+	expect(parseArgs(["inbox", "--wait", "--known", "aaaa,bbbb", "--timeout", "30"]).command).toEqual(
+		{ kind: "inbox.wait", known: ["aaaa", "bbbb"], timeoutSeconds: 30 },
+	);
+	expect(() => parseArgs(["inbox", "--wait", "--timeout", "0"])).toThrow(UsageError);
+	expect(() => parseArgs(["inbox", "--wait", "--timeout", "soon"])).toThrow(UsageError);
+	expect(() => parseArgs(["inbox", "--wait", "--timeout", "601"])).toThrow(UsageError);
+	expect(() => parseArgs(["inbox", "--wait", "--known", "x".repeat(17)])).toThrow(UsageError);
+	const tooMany = Array.from({ length: 501 }, (_, i) => `k${i}`).join(",");
+	expect(() => parseArgs(["inbox", "--wait", "--known", tooMany])).toThrow(UsageError);
+});
+
+test("inbox --wait prints the new items with their keys, then the --known line to pass back", () => {
+	const command: InboxCommand = { kind: "inbox.wait", known: [], timeoutSeconds: 300 };
+	const item = {
+		id: "group:a",
+		kind: "permission",
+		reason: "permission",
+		summary: "May the agent run: bun test?",
+		blocks: 1,
+		since: 1,
+		targets: [
+			{
+				runId: "r1",
+				taskId: "t1",
+				interruptId: "i1",
+				title: "Fix",
+				repo: "o/r",
+				modelId: "m",
+				teamId: null,
+			},
+		],
+		nextAction: "answer_batch",
+		key: "0123456789abcdef",
+	};
+	const base = {
+		known: ["0123456789abcdef", "fedcba9876543210"],
+		waiting: 2,
+		cut: false,
+		stats: {},
+		waitedMs: 4000,
+	};
+	expect(formatInbox(command, { ...base, status: "needs_you", fresh: [item] }).split("\n")).toEqual(
+		[
+			"1 new of 2 waiting on you.",
+			"[0123456789abcdef] permission (blocks 1): May the agent run: bun test?",
+			"  targets r1:i1",
+			"  next: answer_batch",
+			"--known 0123456789abcdef,fedcba9876543210",
+		],
+	);
+	expect(formatInbox(command, { ...base, status: "timeout", fresh: [] }).split("\n")[0]).toBe(
+		"Nothing new after 4s; 2 waiting on you. Run it again to keep waiting.",
 	);
 });

@@ -1,6 +1,8 @@
 /**
- * Response types of CodePanel's /api/v1. Generated from CodePanel's backend
- * (tools/export in its private repository); do not edit by hand.
+ * Response types of CodePanel's /api/v1, written out in full: the source of
+ * truth for the CLI, the MCP servers and the runner, with no import from the
+ * backend. A route's shape changes here and in the handler behind it; the
+ * public codepanel-tools copy takes this file as it is (tools/export).
  */
 
 /** A document id. The table name only documents what the id refers to. */

@@ -81,3 +81,127 @@ test("task get shows a cost under a cent as <$0.01, not $0.00", () => {
 	const task = { id: "t1", status: "succeeded", repo: "acme/app", title: "Fix", usd: 0.0042 };
 	expect(formatTask(command, { task, runs: [] })).toContain("(<$0.01, 0 runs)");
 });
+
+test("task delegate queues a cloud task on the economy tier with its brief, and task retry climbs a tier", () => {
+	const { command } = parseArgs([
+		"task",
+		"delegate",
+		"acme/app",
+		"--title",
+		"Add a test",
+		"--files",
+		"a.ts, b.ts",
+		"--done-when",
+		"bun test passes",
+		"--base-branch",
+		"feat/x",
+		"cover",
+		"it",
+	]);
+	expect(command).toEqual({
+		kind: "task.delegate",
+		repo: "acme/app",
+		title: "Add a test",
+		prompt: "cover it",
+		host: "cloud",
+		tier: "economy",
+		baseBranch: "feat/x",
+		files: ["a.ts", "b.ts"],
+		doneWhen: "bun test passes",
+		handoff: { from: "cli" },
+	});
+	const named = parseArgs([
+		"task",
+		"delegate",
+		"acme/app",
+		"--title",
+		"x",
+		"--model",
+		"deepseek/deepseek-v4-pro",
+		"--no-escalate",
+		"go",
+	]);
+	expect(named.command).toMatchObject({
+		model: "deepseek/deepseek-v4-pro",
+		handoff: { from: "cli", escalate: false },
+	});
+	expect(named.command).not.toHaveProperty("tier");
+	expect(() =>
+		parseArgs(["task", "delegate", "acme/app", "--title", "x", "--tier", "huge", "go"]),
+	).toThrow(UsageError);
+	expect(() =>
+		parseArgs([
+			"task",
+			"delegate",
+			"acme/app",
+			"--title",
+			"x",
+			"--tier",
+			"economy",
+			"--model",
+			"a/b",
+			"go",
+		]),
+	).toThrow(UsageError);
+	expect(parseArgs(["task", "retry", "t1", "--tier", "balanced"]).command).toEqual({
+		kind: "task.retry",
+		taskId: "t1",
+		tier: "balanced",
+	});
+});
+
+test("task get prints a delegated task's report", () => {
+	const command = { kind: "task.get", taskId: "t1" } as const;
+	const task = {
+		id: "t1",
+		status: "failed",
+		repo: "acme/app",
+		title: "x",
+		usd: 0,
+		origin: "cli",
+		report: {
+			state: "failed",
+			summary: "It fails.",
+			nextAction: "retry_task t1 with tier balanced",
+		},
+	};
+	const text = formatTask(command, { task, runs: [] });
+	expect(text).toContain(
+		"Report: failed. Next: retry_task t1 with tier balanced\nSummary (the cloud agent's words): It fails.",
+	);
+	const escaped = formatTask(command, {
+		task: { ...task, report: { ...task.report, summary: "Red\u001b[31m\u0007 line\nnext" } },
+		runs: [],
+	});
+	expect(escaped).toContain("Red[31m line\nnext");
+	expect(escaped).not.toContain("\u001b");
+});
+
+test("task handoffs lists a session's handoffs with each report, and refuses a bad limit", () => {
+	const parsed = parseArgs([
+		"task",
+		"handoffs",
+		"--session",
+		"s-1",
+		"--repo",
+		"acme/app",
+		"--limit",
+		"5",
+	]).command;
+	expect(parsed).toEqual({ kind: "task.handoffs", session: "s-1", repo: "acme/app", limit: 5 });
+	expect(() => parseArgs(["task", "handoffs", "--limit", "0"])).toThrow("--limit");
+	expect(() => parseArgs(["task", "handoffs", "extra"])).toThrow(UsageError);
+	const command = { kind: "task.handoffs" } as const;
+	const report = {
+		state: "done",
+		summary: "Added it\u001b[0m",
+		nextAction: "get_review on pull request #9",
+	};
+	const text = formatTask(command, {
+		handoffs: [{ id: "t1", status: "succeeded", repo: "acme/app", title: "Add a test", report }],
+	});
+	expect(text).toBe(
+		"t1 succeeded on acme/app: Add a test\n  Report: done. Next: get_review on pull request #9\n  Summary (the cloud agent's words): Added it[0m",
+	);
+	expect(formatTask(command, { handoffs: [] })).toBe("No handoffs.");
+});

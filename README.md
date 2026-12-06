@@ -7,6 +7,8 @@ AI models and posts one review. This repository holds its clients: a remote
 MCP server (nothing to install), a Claude Code plugin, a CLI and a local MCP
 server. CodePanel itself is a hosted service.
 
+[![codepanel-tools MCP server](https://glama.ai/mcp/servers/Code-Panel-AI/codepanel-tools/badges/score.svg)](https://glama.ai/mcp/servers/Code-Panel-AI/codepanel-tools)
+
 ## Add AI code review to a repository (for agents)
 
 Do the first two steps yourself; steps 3 and 4 need a person in the browser,

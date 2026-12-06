@@ -1,6 +1,6 @@
 ---
 name: codepanel-agent-app
-description: Hand coding work to a CodePanel agent app coding agent and see it through. Use when asked to start, delegate or queue a task for a coding agent, to check on or wait for a run, to pass a run's permission question (needs_you) to the user, to read what a run changed, or to add or remove the MCP servers runs may call.
+description: Hand coding work to a CodePanel agent app coding agent and see it through. Use when asked to start, delegate or queue a task for a coding agent, to check on or wait for a run, to watch many runs from one main session, to pass a run's permission question (needs_you) to the user, to read what a run changed, or to add or remove the MCP servers runs may call.
 license: MIT
 ---
 
@@ -37,6 +37,16 @@ Each waiting interrupt has an `interruptId`, a `kind` and a `summary` such as "M
 3. Only when your user has told you, in this conversation, to allow or deny that interrupt, send it with `answer_interrupt` (`runId`, `interruptId`, `answer: allow|deny`, and `agent`, your name), then call `wait_for_run` again. The CLI's `codepanel run answer` is the same call under the same rule.
 
 If your user is not there to answer, leave the interrupt waiting: the run stays in their Inbox until someone answers it. Report the run, the waiting interrupt and where to answer it, then end your turn instead of calling `wait_for_run` again. Answering the same way twice changes nothing. A settled or expired interrupt, or an ended run, is refused with `reason` and `nextAction`.
+
+## Watch many runs from one main session
+
+When several tasks or a team run at once, do not wait on each run. Be the main session: the one conversation your user reads, which wakes only when something needs them.
+
+1. Start the tasks, then call `wait_for_inbox` with no `known`. It blocks until something new waits on the owner across every run: what the autopilot's rules could not settle on its own.
+2. On `needs_you`, take each item in `fresh`. A `permission` or `question` goes to your user under the rules above, grouped as the inbox groups them; one answer settles every target through `answer_batch`. For an ended run (`budget_stop`, `plan_stop`, `owner_end`), read it with `get_run` and tell your user what stopped it and what its `nextAction` would do; retrying spends, so it is their call.
+3. Call `wait_for_inbox` again with `known` set to the `known` it returned. Items you left for your user do not wake you twice; a new interrupt, or a group that comes back for other runs, does. On `timeout`, call again the same way. Never sleep and poll `get_inbox`.
+
+Keep the run-by-run detail out of the conversation: report what is new, what you need from your user, and the stats line (`running`, `waiting`, spend against the day's cap). When your user is not there to answer, report what waits and end your turn, as above.
 
 ## Read the diff
 

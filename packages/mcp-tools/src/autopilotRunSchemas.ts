@@ -15,6 +15,7 @@ import {
 } from "../../client/src/agentLiterals";
 import type { TaskDetail, TaskList } from "../../client/src/apiTypes";
 import { pick } from "./listPage";
+import { routeOf } from "./taskRouted";
 
 const RUN_STATUSES = [
 	"queued",
@@ -31,6 +32,7 @@ const RUN_STATUSES = [
 
 const nullableNumber = z.number().nullable();
 
+/** Open: a routed task also carries routedModel and routeReason (apps/api taskRoute.ts), and a landing one landing, unlisted to keep the hosted listing small. */
 export const taskView = z.looseObject({
 	id: z.string(),
 	repo: z.string().nullable(),
@@ -330,9 +332,9 @@ const RUN_COMPACT = [
 	"endedAt",
 ] as const satisfies readonly (keyof RunFull)[];
 
-/** A task as a compact list shows it: the agent by name only. */
+/** A task as a compact list shows it: the agent by name only, and the routed model when routing chose it. */
 export function compactTask(task: TaskFull) {
-	return { ...pick(task, TASK_COMPACT), agentName: task.agent?.name ?? null };
+	return { ...pick(task, TASK_COMPACT), agentName: task.agent?.name ?? null, ...routeOf(task) };
 }
 
 export function compactRun(run: RunFull) {

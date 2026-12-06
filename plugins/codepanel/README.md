@@ -16,6 +16,7 @@ repository. Sign up at [codepanel.ai](https://codepanel.ai).
 | CodePanel connector (`.mcp.json`) | Chat, Cowork, Claude Code | The hosted MCP server at `https://codepanel.ai/mcp`. You sign in to CodePanel with OAuth the first time Claude uses it; the plugin holds no key and reads none from your machine. Tools include `wait_for_review`, `get_review`, `rate_finding` and the agent app's task tools. |
 | `codepanel` skill | Everywhere | The review loop: wait for the round, verify each finding against the code, fix or rebut, rate every finding in one batch, stop at green. Works without the connector by reading the review comment with `gh` and replying with `/feedback`. |
 | `codepanel-agent-app` skill | Everywhere | Hand a task to a CodePanel cloud coding agent, wait for the run, bring its permission questions to you to answer, and read its diff. |
+| `codepanel-delegate` skill | Everywhere | Hand follow-up work from your session to a CodePanel cloud agent on a cheap open-weight model, with a brief, and read its report back. |
 | `codepanel-setup` skill | Everywhere, when you run `/codepanel-setup` | Writes `.codepanel/rules.md` from the repository's own agent instructions, in one pull request. Claude never starts it on its own. |
 
 ## Install

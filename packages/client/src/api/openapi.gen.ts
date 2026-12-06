@@ -6501,7 +6501,7 @@ export interface paths {
 					content: { "application/json": {
 						items: ({
 							id: string;
-							kind: "permission" | "question" | "review_blocked" | "budget_stop" | "plan_stop" | "owner_end" | "rule_off";
+							kind: "permission" | "question" | "review_blocked" | "budget_stop" | "plan_stop" | "owner_end" | "rule_off" | "key_no_credits";
 							reason: string;
 							summary: string;
 							/** How many agents this item holds up */
@@ -6682,13 +6682,15 @@ export interface paths {
 						} | null;
 						/** From real calls as well as the last test; null with no key saved */
 						health: {
-							status: "valid" | "invalid" | "expired" | "rate_limited";
+							/** no_credits: the account behind the key has no balance; calls are skipped for an hour after one finds it, then tried again */
+							status: "valid" | "invalid" | "expired" | "rate_limited" | "no_credits";
 							/** When the refused call failed (epoch ms); null for a plain valid or invalid */
 							at: number | null;
 						} | null;
 						/** CodePanel's own key for this provider, when it failed lately */
 						platform: {
-							status: "valid" | "invalid" | "expired" | "rate_limited";
+							/** no_credits: the account behind the key has no balance; calls are skipped for an hour after one finds it, then tried again */
+							status: "valid" | "invalid" | "expired" | "rate_limited" | "no_credits";
 							/** When the refused call failed (epoch ms); null for a plain valid or invalid */
 							at: number | null;
 						} | null;
@@ -9421,13 +9423,15 @@ export interface paths {
 						} | null;
 						/** From real calls as well as the last test; null with no key saved */
 						health: {
-							status: "valid" | "invalid" | "expired" | "rate_limited";
+							/** no_credits: the account behind the key has no balance; calls are skipped for an hour after one finds it, then tried again */
+							status: "valid" | "invalid" | "expired" | "rate_limited" | "no_credits";
 							/** When the refused call failed (epoch ms); null for a plain valid or invalid */
 							at: number | null;
 						} | null;
 						/** CodePanel's own key for this provider, when it failed lately */
 						platform: {
-							status: "valid" | "invalid" | "expired" | "rate_limited";
+							/** no_credits: the account behind the key has no balance; calls are skipped for an hour after one finds it, then tried again */
+							status: "valid" | "invalid" | "expired" | "rate_limited" | "no_credits";
 							/** When the refused call failed (epoch ms); null for a plain valid or invalid */
 							at: number | null;
 						} | null;
@@ -9652,6 +9656,313 @@ export interface paths {
 						error?: string;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/quality": {
+		/** A repository's verified review precision, and how its review loop converged on the pull requests merged in the window (?repo=owner/name&days=30, at most 90) */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+					days?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						repo: string;
+						days: number;
+						since: number;
+						findings: number;
+						unattributed: number;
+						truncated: boolean;
+						minSample: number;
+						overall: {
+							key: string;
+							reported: number;
+							verified: {
+								truePositives: {
+									total: number;
+									disputesUpheld: number;
+									disputesRevised: number;
+									upByPerson: number;
+								};
+								falsePositives: {
+									total: number;
+									disputesWithdrawn: number;
+									downByPerson: number;
+									dismissedByPerson: number;
+									notWorthFixing: number;
+								};
+								sample: number;
+								coverage: number;
+								precision: number | null;
+								interval: {
+									low: number;
+									high: number;
+								} | null;
+								insufficientData: boolean;
+							};
+							unverified: {
+								addressedByCommit: number;
+								resolution: {
+									touched: number;
+									moved: number;
+									fileRemoved: number;
+									fileLeft: number;
+									untouched: number;
+									unclassified: number;
+									unrecorded: number;
+								};
+								upByAgents: number;
+								downByAgents: number;
+								unverifiableDismissals: number;
+							};
+						};
+						byModel: ({
+							key: string;
+							reported: number;
+							verified: {
+								truePositives: {
+									total: number;
+									disputesUpheld: number;
+									disputesRevised: number;
+									upByPerson: number;
+								};
+								falsePositives: {
+									total: number;
+									disputesWithdrawn: number;
+									downByPerson: number;
+									dismissedByPerson: number;
+									notWorthFixing: number;
+								};
+								sample: number;
+								coverage: number;
+								precision: number | null;
+								interval: {
+									low: number;
+									high: number;
+								} | null;
+								insufficientData: boolean;
+							};
+							unverified: {
+								addressedByCommit: number;
+								resolution: {
+									touched: number;
+									moved: number;
+									fileRemoved: number;
+									fileLeft: number;
+									untouched: number;
+									unclassified: number;
+									unrecorded: number;
+								};
+								upByAgents: number;
+								downByAgents: number;
+								unverifiableDismissals: number;
+							};
+						})[];
+						byRole: ({
+							key: string;
+							reported: number;
+							verified: {
+								truePositives: {
+									total: number;
+									disputesUpheld: number;
+									disputesRevised: number;
+									upByPerson: number;
+								};
+								falsePositives: {
+									total: number;
+									disputesWithdrawn: number;
+									downByPerson: number;
+									dismissedByPerson: number;
+									notWorthFixing: number;
+								};
+								sample: number;
+								coverage: number;
+								precision: number | null;
+								interval: {
+									low: number;
+									high: number;
+								} | null;
+								insufficientData: boolean;
+							};
+							unverified: {
+								addressedByCommit: number;
+								resolution: {
+									touched: number;
+									moved: number;
+									fileRemoved: number;
+									fileLeft: number;
+									untouched: number;
+									unclassified: number;
+									unrecorded: number;
+								};
+								upByAgents: number;
+								downByAgents: number;
+								unverifiableDismissals: number;
+							};
+						})[];
+						bySeverity: ({
+							key: string;
+							reported: number;
+							verified: {
+								truePositives: {
+									total: number;
+									disputesUpheld: number;
+									disputesRevised: number;
+									upByPerson: number;
+								};
+								falsePositives: {
+									total: number;
+									disputesWithdrawn: number;
+									downByPerson: number;
+									dismissedByPerson: number;
+									notWorthFixing: number;
+								};
+								sample: number;
+								coverage: number;
+								precision: number | null;
+								interval: {
+									low: number;
+									high: number;
+								} | null;
+								insufficientData: boolean;
+							};
+							unverified: {
+								addressedByCommit: number;
+								resolution: {
+									touched: number;
+									moved: number;
+									fileRemoved: number;
+									fileLeft: number;
+									untouched: number;
+									unclassified: number;
+									unrecorded: number;
+								};
+								upByAgents: number;
+								downByAgents: number;
+								unverifiableDismissals: number;
+							};
+						})[];
+						byConfidence: ({
+							key: string;
+							reported: number;
+							verified: {
+								truePositives: {
+									total: number;
+									disputesUpheld: number;
+									disputesRevised: number;
+									upByPerson: number;
+								};
+								falsePositives: {
+									total: number;
+									disputesWithdrawn: number;
+									downByPerson: number;
+									dismissedByPerson: number;
+									notWorthFixing: number;
+								};
+								sample: number;
+								coverage: number;
+								precision: number | null;
+								interval: {
+									low: number;
+									high: number;
+								} | null;
+								insufficientData: boolean;
+							};
+							unverified: {
+								addressedByCommit: number;
+								resolution: {
+									touched: number;
+									moved: number;
+									fileRemoved: number;
+									fileLeft: number;
+									untouched: number;
+									unclassified: number;
+									unrecorded: number;
+								};
+								upByAgents: number;
+								downByAgents: number;
+								unverifiableDismissals: number;
+							};
+						})[];
+						bySeverityConfidence: ({
+							key: string;
+							reported: number;
+							verified: {
+								truePositives: {
+									total: number;
+									disputesUpheld: number;
+									disputesRevised: number;
+									upByPerson: number;
+								};
+								falsePositives: {
+									total: number;
+									disputesWithdrawn: number;
+									downByPerson: number;
+									dismissedByPerson: number;
+									notWorthFixing: number;
+								};
+								sample: number;
+								coverage: number;
+								precision: number | null;
+								interval: {
+									low: number;
+									high: number;
+								} | null;
+								insufficientData: boolean;
+							};
+							unverified: {
+								addressedByCommit: number;
+								resolution: {
+									touched: number;
+									moved: number;
+									fileRemoved: number;
+									fileLeft: number;
+									untouched: number;
+									unclassified: number;
+									unrecorded: number;
+								};
+								upByAgents: number;
+								downByAgents: number;
+								unverifiableDismissals: number;
+							};
+						})[];
+						/** Rounds per merged pull request, rounds to a green gate, and the author agent's loop by guidance version */
+						convergence: {
+							pullRequests: number;
+							truncated: boolean;
+							loop: {
+								pullRequests: number;
+								[key: string]: unknown;
+							};
+							[key: string]: unknown;
+						};
 					} };
 				};
 				default: {
@@ -11546,6 +11857,19 @@ export interface paths {
 						};
 						traceparent?: string;
 						startedBy?: "reconciler";
+						/** When an agent task opened this pull request and asked to land it */
+						landing?: {
+							taskId: string;
+							/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+							state: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+							/** A refusal's code: head_moved, closed, permission_missing or github_error */
+							code: string | null;
+							reason: string | null;
+							/** The head it landed, or tried to */
+							sha: string | null;
+							at: number | null;
+							nextAction: string | null;
+						};
 					} };
 				};
 				default: {
@@ -13277,6 +13601,23 @@ export interface paths {
 							title: string;
 							status: string;
 							createdAt: number;
+							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
+							routedModel?: string;
+							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
+							routeReason?: string | null;
+							/** Landing the run's pull request once the gate passes on its head; absent when land is off */
+							landing?: {
+								taskId: string;
+								/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+								state: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+								/** A refusal's code: head_moved, closed, permission_missing or github_error */
+								code: string | null;
+								reason: string | null;
+								/** The head it landed, or tried to */
+								sha: string | null;
+								at: number | null;
+								nextAction: string | null;
+							};
 							[key: string]: unknown;
 						})[];
 						nextCursor: string | null;
@@ -13303,7 +13644,7 @@ export interface paths {
 				};
 			};
 		};
-		/** Queue a task for an agent or a team on a connected repository; needs tasks:write */
+		/** Queue a task for an agent, a team, or with neither a model routing picks (routedModel, routeReason), on a connected repository; land (default on for host cloud) lands its pull request once the gate passes; needs tasks:write */
 		post: {
 			parameters: {
 				query?: never;
@@ -13322,6 +13663,23 @@ export interface paths {
 							title: string;
 							status: string;
 							createdAt: number;
+							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
+							routedModel?: string;
+							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
+							routeReason?: string | null;
+							/** Landing the run's pull request once the gate passes on its head; absent when land is off */
+							landing?: {
+								taskId: string;
+								/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+								state: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+								/** A refusal's code: head_moved, closed, permission_missing or github_error */
+								code: string | null;
+								reason: string | null;
+								/** The head it landed, or tried to */
+								sha: string | null;
+								at: number | null;
+								nextAction: string | null;
+							};
 							[key: string]: unknown;
 						};
 					} };
@@ -13412,6 +13770,23 @@ export interface paths {
 							title: string;
 							status: string;
 							createdAt: number;
+							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
+							routedModel?: string;
+							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
+							routeReason?: string | null;
+							/** Landing the run's pull request once the gate passes on its head; absent when land is off */
+							landing?: {
+								taskId: string;
+								/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+								state: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+								/** A refusal's code: head_moved, closed, permission_missing or github_error */
+								code: string | null;
+								reason: string | null;
+								/** The head it landed, or tried to */
+								sha: string | null;
+								at: number | null;
+								nextAction: string | null;
+							};
 							[key: string]: unknown;
 						};
 						after: {
@@ -13421,6 +13796,23 @@ export interface paths {
 							title: string;
 							status: string;
 							createdAt: number;
+							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
+							routedModel?: string;
+							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
+							routeReason?: string | null;
+							/** Landing the run's pull request once the gate passes on its head; absent when land is off */
+							landing?: {
+								taskId: string;
+								/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+								state: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+								/** A refusal's code: head_moved, closed, permission_missing or github_error */
+								code: string | null;
+								reason: string | null;
+								/** The head it landed, or tried to */
+								sha: string | null;
+								at: number | null;
+								nextAction: string | null;
+							};
 							[key: string]: unknown;
 						};
 					} };
@@ -13467,6 +13859,23 @@ export interface paths {
 							title: string;
 							status: string;
 							createdAt: number;
+							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
+							routedModel?: string;
+							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
+							routeReason?: string | null;
+							/** Landing the run's pull request once the gate passes on its head; absent when land is off */
+							landing?: {
+								taskId: string;
+								/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+								state: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+								/** A refusal's code: head_moved, closed, permission_missing or github_error */
+								code: string | null;
+								reason: string | null;
+								/** The head it landed, or tried to */
+								sha: string | null;
+								at: number | null;
+								nextAction: string | null;
+							};
 							prompt: string;
 							[key: string]: unknown;
 						};

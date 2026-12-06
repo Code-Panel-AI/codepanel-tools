@@ -5,7 +5,25 @@
 import { z } from "zod";
 import type { ToolDef } from "./tools";
 
-export const SERVER_INFO = { name: "codepanel", title: "CodePanel", version: "0.6.0" } as const;
+const BRAND_ORIGIN = "https://codepanel.ai";
+
+/**
+ * The brand mark, as MCP's `Implementation.icons` (spec 2025-11-25 and
+ * 2026-07-28: `src`, `mimeType`, `sizes` as "WxH" strings), so a connector
+ * shows it instead of guessing from the site's favicon. Absolute URLs: the
+ * stdio server has no origin of its own. Clients on older revisions ignore it.
+ */
+export const SERVER_ICONS = [
+	{ src: `${BRAND_ORIGIN}/brand/codepanel-icon-96.png`, mimeType: "image/png", sizes: ["96x96"] },
+	{ src: `${BRAND_ORIGIN}/brand/codepanel-logo.png`, mimeType: "image/png", sizes: ["512x512"] },
+];
+
+export const SERVER_INFO = {
+	name: "codepanel",
+	title: "CodePanel",
+	version: "0.6.0",
+	icons: SERVER_ICONS,
+};
 
 export const SERVER_INSTRUCTIONS =
 	"CodePanel reviews GitHub pull requests with a panel of AI models. " +
@@ -30,6 +48,7 @@ const ADDITIVE_WRITES = new Set([
 	"add_plan_steps",
 	"send_feedback_to_codepanel",
 	"start_task",
+	"delegate_task",
 	"create_coding_agent",
 	"duplicate_coding_agent",
 	"create_team",

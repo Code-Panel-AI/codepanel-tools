@@ -71,9 +71,12 @@ other than codepanel.ai; the environment takes precedence.
   codepanel decision override <id> <text...> [--reason text] [--learn]
   codepanel presence [--intent text] [--agent name] [--session-key key]
   codepanel task start <owner/name> [--coding-agent <id>] [--team <id>] [--ticket <key>] --title <title> <prompt...>
+  codepanel task delegate <owner/name> --title <title> [--tier economy|balanced|frontier] [--base-branch <b>] [--context text] [--files a,b] [--constraints text] [--done-when text] [--session <key>] [--no-escalate] <prompt...>
+  codepanel task delegate <owner/name> --title <title> --model <provider/id> <prompt...>
+  codepanel task handoffs [--session <key>] [--repo <owner/name>] [--limit <n>]
   codepanel task get <taskId>
   codepanel task stop <taskId>
-  codepanel task retry <taskId>
+  codepanel task retry <taskId> [--host local|cloud] [--tier economy|balanced|frontier]
   codepanel task bulk stop|retry <taskId...>
   codepanel tasks [--status queued|running|needs_you|succeeded|failed|stopped] [--repo owner/name]
   codepanel run get|diff <runId> [--detail]
@@ -85,7 +88,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel run switch <runId> --cheaper [--reason text]
   codepanel run recover <runId> raise <usd>
   codepanel run recover <runId> cheaper
-  codepanel inbox
+  codepanel inbox [--wait [--known <keys>] [--timeout <secs>]]
   codepanel inbox answer allow|deny <runId:interruptId...> [--agent name]
   codepanel inbox dismiss <runId> [--undo]
   codepanel swarms
@@ -193,7 +196,8 @@ runs and their measures; task stop cancels it, and a running local run stops at 
 or stopped task again; task bulk stops or retries many tasks in one call.
 swarms prints each team run, live first: its team, title, subtasks merged, running and failed, and spend against the team's cap.
 inbox prints what waits on you across every run, most blocking first, with each item's targets and the call that
-settles it, then a stats line; inbox answer allows or denies many interrupts at once (interrupts:answer); inbox dismiss takes an ended
+settles it, then a stats line; inbox --wait blocks until something new waits (pass the --known line it prints back to skip
+what you already left for later); inbox answer allows or denies many interrupts at once (interrupts:answer); inbox dismiss takes an ended
 run's item out (--undo puts it back).
 run get prints a run with what it waits on and its diff summary; run wait blocks until it ends or needs you
 (--until end: only the end), following this machine's runner when the run is on it; run answer allows or

@@ -45,6 +45,15 @@ export type WorkKind = (typeof WORK_KINDS)[number];
 export const HARNESSES = ["codepanel", "claude_code", "codex", "gemini_cli", "opencode"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
+/** The name each harness goes by, for messages and lists. */
+export const HARNESS_NAMES: Record<Harness, string> = {
+	codepanel: "CodePanel",
+	claude_code: "Claude Code",
+	codex: "Codex CLI",
+	gemini_cli: "Gemini CLI",
+	opencode: "opencode",
+};
+
 /** Where a task stands; the three ended states follow its latest run (convex/lib/agentRunTables.ts). */
 export const TASK_STATUSES = [
 	"queued",
@@ -71,6 +80,14 @@ export type TaskOrigin = (typeof TASK_ORIGINS)[number];
  */
 export const TASK_HOSTS = ["local", "cloud"] as const;
 export type TaskHost = (typeof TASK_HOSTS)[number];
+
+/** How many handed-off tasks one GET /tasks/handoffs lists: by default, and at most. */
+export const DEFAULT_HANDOFFS = 10;
+export const MAX_HANDOFFS = 50;
+
+/** How a task's pull request was landed once the CodePanel gate passed on its head (apps/api reviews/landing.ts). */
+export const TASK_LANDINGS = ["queued", "auto_merge", "merged", "refused"] as const;
+export type TaskLanding = (typeof TASK_LANDINGS)[number];
 
 /**
  * What starts an autopilot rule (convex/lib/autopilotRules.ts): CI failing
@@ -227,6 +244,43 @@ export type RunAttention = (typeof RUN_ATTENTION)[number];
 /** A subtask review's verdict: passed, blocked by a finding at the gate level, or skipped and why. */
 export const SUBTASK_REVIEW_VERDICTS = ["passed", "blocked", "skipped"] as const;
 export type SubtaskReviewVerdict = (typeof SUBTASK_REVIEW_VERDICTS)[number];
+
+/**
+ * A subtask's review before it merged (apps/runner/subtaskReview.ts): the
+ * verdict, what the review's model calls cost, the findings it gave and
+ * those at the gate level, and a line saying why: the blocking findings, or
+ * why it was skipped.
+ */
+export interface SubtaskReview {
+	verdict: SubtaskReviewVerdict;
+	usd: number;
+	findings: number;
+	blocking: number;
+	note: string;
+}
+
+/**
+ * How an ended run ended. Never "merged": a merge happens after the run, on
+ * GitHub, and is read from the review data by `prNumber`.
+ */
+export type RunOutcome =
+	| "pr_opened"
+	| "no_change"
+	| "failed"
+	| "stopped"
+	| "budget_cap"
+	| "timed_out";
+
+/**
+ * The reason a model call fails with when the account's model gateway's
+ * spend limits ran out. The run's agent reads it to stop and ask, or to move
+ * to a cheaper model (packages/agent/src/team/spendLimit.ts); it is never
+ * retried on the same model.
+ */
+export const GATEWAY_SPEND_LIMIT_REASON = "gateway_spend_limit";
+
+/** Most repositories one runner check reads; a runner with more reads them over several calls. */
+export const MAX_CHECK_REPOS = 50;
 
 /**
  * The account's default worker per role (convex/autopilot/agentDefaultsCore.ts):

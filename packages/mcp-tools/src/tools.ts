@@ -369,7 +369,7 @@ export const ALL_TOOLS: ToolDef[] = [
 		name: "get_review",
 		title: "Get review",
 		description:
-			"Read the current review of a pull request: verdict, gate and findings, with `steer` and `payload.nextAction`, CodePanel's suggested next step from live state. Compact by default; pass detail: true for full finding bookkeeping and held-back suggestions.",
+			"Read the current review of a pull request: verdict, gate and findings, with `steer` and `payload.nextAction`, CodePanel's suggested next step from live state; `landing` if a task lands it. Compact by default; pass detail: true for full finding bookkeeping and held-back suggestions.",
 		input: { repo, pr, detail: z.boolean().optional().describe(DETAIL_DESCRIPTION) },
 		writes: false,
 		run: async (c, a) => {

@@ -9,6 +9,10 @@
  * (POST /tasks/retry) and wakes the local runner the same way.
  * `codepanel task bulk stop|retry|pause|resume <taskId...>` does one of
  * them to many tasks in one call (POST /tasks/bulk), each task on its own.
+ * `codepanel task delegate <owner/name> --title <t> [--tier|--model]
+ * [--base-branch] [--context] [--files a,b] [--constraints] [--done-when]
+ * <prompt...>` hands follow-up work to a cloud agent (docs/handoff-plan.md);
+ * `task get` then prints its report, and `task retry --tier` climbs.
  */
 
 import { TASK_HOSTS, type TaskHost } from "@codepanel/client/agentLiterals";
@@ -22,6 +26,13 @@ import type {
 import type { CodePanelClient } from "@codepanel/client/client";
 import { wakeLocalRunner } from "@codepanel/client/localRunner";
 import { formatSpend } from "@codepanel/client/money";
+import {
+	executeHandoffs,
+	formatHandoffs,
+	type HandoffsCommand,
+	parseHandoffs,
+	reportLines,
+} from "./handoffsCommand";
 import { noExtra, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -38,8 +49,72 @@ export type TaskCommand =
 	  }
 	| { kind: "task.get"; taskId: string }
 	| { kind: "task.stop"; taskId: string }
-	| { kind: "task.retry"; taskId: string; host?: TaskHost }
+	| { kind: "task.retry"; taskId: string; host?: TaskHost; tier?: HandoffTier; model?: string }
+	| ({ kind: "task.delegate" } & DelegateInput)
+	| HandoffsCommand
 	| { kind: "task.bulk"; action: BulkVerb; taskIds: string[] };
+
+const HANDOFF_TIERS = ["economy", "balanced", "frontier"] as const;
+type HandoffTier = (typeof HANDOFF_TIERS)[number];
+
+interface DelegateInput {
+	repo: string;
+	title: string;
+	prompt: string;
+	host: "cloud";
+	tier?: HandoffTier;
+	model?: string;
+	baseBranch?: string;
+	context?: string;
+	files?: string[];
+	constraints?: string;
+	doneWhen?: string;
+	handoff: { from: string; session?: string; escalate?: false };
+}
+
+function tierFlag(r: FlagReader): HandoffTier | undefined {
+	const raw = r.flag("tier")?.trim();
+	if (raw === undefined) return undefined;
+	if (!(HANDOFF_TIERS as readonly string[]).includes(raw))
+		throw new UsageError(`--tier must be one of: ${HANDOFF_TIERS.join(", ")}`);
+	return raw as HandoffTier;
+}
+
+/** The flags set, without the ones left out, so the body carries only what was asked. */
+function defined<T extends object>(value: T): T {
+	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+}
+
+function parseDelegate(first: string | undefined, rest: string[], r: FlagReader): TaskCommand {
+	const model = r.flag("model")?.trim();
+	const tier = tierFlag(r);
+	if (model && tier) throw new UsageError("pass --tier or --model, not both");
+	const files = r
+		.flag("files")
+		?.split(",")
+		.map((f) => f.trim())
+		.filter(Boolean);
+	return defined({
+		kind: "task.delegate" as const,
+		repo: repoArg(first),
+		title: required(r.flag("title"), "--title <title>"),
+		prompt: required(rest.join(" "), "a prompt saying what to do"),
+		host: "cloud" as const,
+		tier: model ? undefined : (tier ?? "economy"),
+		model: model || undefined,
+		baseBranch: r.flag("base-branch"),
+		context: r.flag("context"),
+		files: files && files.length > 0 ? files : undefined,
+		constraints: r.flag("constraints"),
+		doneWhen: r.flag("done-when"),
+		handoff: defined({
+			from: "cli",
+			session: r.flag("session")?.trim() || undefined,
+			// A failed run climbs one tier on its own unless this says not to.
+			escalate: r.bool("no-escalate") ? (false as const) : undefined,
+		}),
+	});
+}
 
 const BULK_VERBS = ["stop", "retry", "pause", "resume", "cheaper"] as const;
 type BulkVerb = (typeof BULK_VERBS)[number];
@@ -48,6 +123,7 @@ const isBulkVerb = (verb: string | undefined): verb is BulkVerb =>
 
 interface FlagReader {
 	flag(name: string): string | undefined;
+	bool(name: string): boolean;
 }
 
 function required(value: string | undefined, what: string): string {
@@ -68,11 +144,19 @@ export function parseTask(positionals: string[], r: FlagReader): TaskCommand {
 		if (rawHost !== undefined && !(TASK_HOSTS as readonly string[]).includes(rawHost)) {
 			throw new UsageError(`--host must be one of: ${TASK_HOSTS.join(", ")}`);
 		}
-		return {
-			kind: "task.retry",
+		const model = r.flag("model")?.trim();
+		return defined({
+			kind: "task.retry" as const,
 			taskId: required(first, "a task id"),
-			...(rawHost === undefined ? {} : { host: rawHost as TaskHost }),
-		};
+			host: rawHost as TaskHost | undefined,
+			tier: tierFlag(r),
+			model: model || undefined,
+		});
+	}
+	if (verb === "delegate") return parseDelegate(first, rest, r);
+	if (verb === "handoffs") {
+		noExtra(first === undefined ? [] : [first, ...rest]);
+		return parseHandoffs(r);
 	}
 	if (verb === "bulk") {
 		if (!isBulkVerb(first)) throw new UsageError("expected stop, retry, pause or resume");
@@ -80,7 +164,7 @@ export function parseTask(positionals: string[], r: FlagReader): TaskCommand {
 		return { kind: "task.bulk", action: first, taskIds: rest };
 	}
 	if (verb !== "start") {
-		throw new UsageError("expected task start, get, stop, retry or bulk");
+		throw new UsageError("expected task start, delegate, handoffs, get, stop, retry or bulk");
 	}
 	const rawHost = r.flag("host");
 	if (rawHost !== undefined && !(TASK_HOSTS as readonly string[]).includes(rawHost)) {
@@ -114,15 +198,20 @@ export async function executeTask(
 			const runnerWoken = command.host === "cloud" ? false : await wake();
 			return { ...created, runnerWoken } satisfies TaskStarted;
 		}
+		case "task.delegate": {
+			const { kind: _, ...input } = command;
+			const created = await client.request<TaskCreated>("POST", "/tasks", input);
+			return { ...created, runnerWoken: false } satisfies TaskStarted;
+		}
+		case "task.handoffs":
+			return executeHandoffs(command, client);
 		case "task.get":
 			return client.request<TaskDetail>("GET", "/tasks/get", { taskId: command.taskId });
 		case "task.stop":
 			return client.request<TaskCancelled>("POST", "/tasks/cancel", { taskId: command.taskId });
 		case "task.retry": {
-			const retried = await client.request<TaskRetried>("POST", "/tasks/retry", {
-				taskId: command.taskId,
-				...(command.host !== undefined ? { host: command.host } : {}),
-			});
+			const { kind: _, ...input } = command;
+			const retried = await client.request<TaskRetried>("POST", "/tasks/retry", input);
 			// The task is queued; wake local runner only when the effective host is not cloud.
 			if (retried.after.host !== "cloud") await wake().catch(() => false);
 			return retried;
@@ -160,11 +249,19 @@ export function formatTask(command: TaskCommand, result: unknown): string {
 				: "No local runner answered here; one claims it on its next check.";
 			return `Queued ${task.id} on ${task.repo}: ${task.title}. ${who}\nFollow: codepanel task get ${task.id}. Cancel: codepanel task stop ${task.id}`;
 		}
+		case "task.delegate": {
+			const { task } = result as TaskStarted;
+			const model =
+				"routedModel" in task && task.routedModel ? ` on ${String(task.routedModel)}` : "";
+			return `Delegated ${task.id} to a cloud agent${model}: ${task.title}.\nReport: codepanel task get ${task.id}. Cancel: codepanel task stop ${task.id}`;
+		}
+		case "task.handoffs":
+			return formatHandoffs(result);
 		case "task.get": {
 			const { task, runs } = result as TaskDetail;
 			const from = task.origin ? `, from ${task.origin}` : "";
 			const head = `${task.id} ${task.status} on ${task.repo ?? "a removed repository"}: ${task.title} (${formatSpend(task.usd)}, ${runs.length} runs${from})`;
-			return [head, ...runs.map(runLine)].join("\n");
+			return [head, ...runs.map(runLine), ...reportLines(task)].join("\n");
 		}
 		case "task.stop": {
 			const { before, after } = result as TaskCancelled;

@@ -19,6 +19,7 @@ import { AUTOPILOT_TASK_TOOLS } from "./autopilotTaskTools";
 import { AUTOPILOT_TEAM_TOOLS } from "./autopilotTeamTools";
 import { CLOUD_SWARM_TOOLS } from "./cloudSwarmTools";
 import type { ToolDef } from "./define";
+import { DELEGATE_TOOLS } from "./delegateTool";
 import { ENVIRONMENT_TOOLS } from "./environmentTools";
 import { FLEET_TOOLS } from "./fleetTools";
 import { INBOX_TOOLS } from "./inboxTools";
@@ -37,6 +38,7 @@ export const AGENT_APP_TOOLS: ToolDef[] = [
 	...AUTOPILOT_TASK_TOOLS,
 	...CLOUD_SWARM_TOOLS,
 	...AUTOPILOT_RUN_TOOLS,
+	...DELEGATE_TOOLS,
 	...INBOX_TOOLS,
 	...FLEET_TOOLS,
 	...AUTOPILOT_PAUSE_TOOLS,

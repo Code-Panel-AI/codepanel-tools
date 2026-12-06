@@ -5,12 +5,21 @@
  * interrupts in one call (POST /inbox/answer), and `codepanel inbox dismiss
  * <runId> [--undo]` takes an ended run's item out or puts it back. The
  * same calls as the MCP inbox tools (packages/mcp-tools/src/inboxTools.ts).
+ * `codepanel inbox --wait [--known k1,k2] [--timeout s]` blocks until
+ * something new waits on you, as wait_for_inbox does.
  */
 
 import type { Inbox, InboxAnswered, InboxDismissed } from "@codepanel/client/apiTypes";
 import type { CodePanelClient } from "@codepanel/client/client";
 import { wakeLocalRunner } from "@codepanel/client/localRunner";
 import { formatSpend } from "@codepanel/client/money";
+import {
+	INBOX_KEY_LENGTH,
+	MAX_INBOX_WAIT_SECONDS,
+	MAX_KNOWN_KEYS,
+	type WaitInboxResult,
+	waitForInbox,
+} from "@codepanel/client/waitInbox";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -18,6 +27,7 @@ type Target = { runId: string; interruptId: string };
 
 export type InboxCommand =
 	| { kind: "inbox" }
+	| { kind: "inbox.wait"; known: string[]; timeoutSeconds: number }
 	| { kind: "inbox.answer"; answer: "allow" | "deny"; targets: Target[]; agent?: string }
 	| { kind: "inbox.dismiss"; runId: string; undo: boolean };
 
@@ -27,6 +37,27 @@ interface FlagReader {
 }
 
 const TARGET = /^([^:\s]+):([^:\s]+)$/;
+const MS = 1000;
+const DEFAULT_WAIT_SECONDS = 300;
+
+function parseWait(r: FlagReader): InboxCommand {
+	const timeout = r.flag("timeout");
+	const seconds = timeout === undefined ? DEFAULT_WAIT_SECONDS : Number(timeout);
+	if (timeout !== undefined && (!/^[1-9]\d*$/.test(timeout) || seconds > MAX_INBOX_WAIT_SECONDS)) {
+		throw new UsageError(
+			`--timeout must be a whole number of seconds, at most ${MAX_INBOX_WAIT_SECONDS}`,
+		);
+	}
+	const known = (r.flag("known") ?? "").split(",").filter((k) => k.length > 0);
+	if (known.length > MAX_KNOWN_KEYS)
+		throw new UsageError(`--known takes at most ${MAX_KNOWN_KEYS} keys`);
+	if (known.some((k) => k.length > INBOX_KEY_LENGTH)) {
+		throw new UsageError(
+			`--known keys are ${INBOX_KEY_LENGTH} characters, as the last wait printed them`,
+		);
+	}
+	return { kind: "inbox.wait", known, timeoutSeconds: seconds };
+}
 
 function targetOf(arg: string): Target {
 	const match = TARGET.exec(arg);
@@ -37,7 +68,7 @@ function targetOf(arg: string): Target {
 /** `positionals` are what follows `inbox`. */
 export function parseInbox(positionals: string[], r: FlagReader): InboxCommand {
 	const [verb, first, ...rest] = positionals;
-	if (verb === undefined) return { kind: "inbox" };
+	if (verb === undefined) return r.bool("wait") ? parseWait(r) : { kind: "inbox" };
 	if (verb === "answer") {
 		if (first !== "allow" && first !== "deny") throw new UsageError("expected allow or deny");
 		if (rest.length === 0) throw new UsageError("expected at least one runId:interruptId");
@@ -64,6 +95,8 @@ export async function executeInbox(
 	switch (command.kind) {
 		case "inbox":
 			return client.request<Inbox>("GET", "/inbox");
+		case "inbox.wait":
+			return waitForInbox(client, { known: command.known, timeoutMs: command.timeoutSeconds * MS });
 		case "inbox.answer": {
 			const answered = await client.request<InboxAnswered>("POST", "/inbox/answer", {
 				targets: command.targets,
@@ -104,8 +137,28 @@ function statsLine({ stats }: Inbox): string {
 	return `${stats.running} running, ${stats.queued} queued, ${stats.waiting} waiting on you, ${stats.succeededToday} succeeded today${partial}; ${merge}; ${formatSpend(stats.spentTodayUsd)} of ${formatSpend(stats.dayCapUsd)} today`;
 }
 
+function waitLines(w: WaitInboxResult): string[] {
+	const head =
+		w.status === "needs_you"
+			? `${w.fresh.length} new of ${w.waiting} waiting on you.`
+			: `Nothing new after ${Math.round(w.waitedMs / MS)}s; ${w.waiting} waiting on you. Run it again to keep waiting.`;
+	const fresh = w.fresh.flatMap((item) => {
+		const [first, ...rest] = itemLines(item);
+		return [`[${item.key}] ${first}`, ...rest];
+	});
+	const cut = w.cut
+		? [
+				"More wait than one read holds, and a new item past the cut stays out of view: settle some first.",
+			]
+		: [];
+	const known = w.known.length > 0 ? [`--known ${w.known.join(",")}`] : [];
+	return [head, ...fresh, ...cut, ...known];
+}
+
 export function formatInbox(command: InboxCommand, result: unknown): string {
 	switch (command.kind) {
+		case "inbox.wait":
+			return waitLines(result as WaitInboxResult).join("\n");
 		case "inbox": {
 			const inbox = result as Inbox;
 			const items = inbox.items.flatMap(itemLines);

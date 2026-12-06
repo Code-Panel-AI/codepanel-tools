@@ -57,7 +57,7 @@ export const AUTOPILOT_TASK_TOOLS = [
 		name: "get_task",
 		title: "Get task",
 		description:
-			"Use it to see how each attempt at a task went. Reads one task with its runs, newest last; a task with no runs is still queued, waiting for a runner to claim it. Each run: each run's id, attempt, status, outcome (pr_opened|no_change|failed|stopped|budget_cap|timed_out, or null while it runs), modelId, usd, checksPassed (null until checks ran), prNumber, startedAt and endedAt. detail: true adds the task's prompt and each run's provider, mode, tokens, activeMs, ownerInterrupts, unansweredQuestions (questions for the owner no one answered; a run with any is no first-try pass) and timings. A pull request's review and merge are read with get_review by repo and prNumber.",
+			"Use it to see how each attempt at a task went. Reads one task with its runs, newest last; a task with no runs is still queued, waiting for a runner to claim it. A task routed because no worker was named also has routedModel (provider/modelId) and routeReason. Each run: each run's id, attempt, status, outcome (pr_opened|no_change|failed|stopped|budget_cap|timed_out, or null while it runs), modelId, usd, checksPassed (null until checks ran), prNumber, startedAt and endedAt. detail: true adds the task's prompt and each run's provider, mode, tokens, activeMs, ownerInterrupts, unansweredQuestions (questions for the owner no one answered; a run with any is no first-try pass) and timings. A pull request's review and merge are read with get_review by repo and prNumber; landing says if its pull request landed.",
 		input: { taskId, detail: detailInput("the prompt and every run field") },
 		output: {
 			task: taskItem.extend({ prompt: z.string().optional().describe("With detail") }),
@@ -86,13 +86,25 @@ export const AUTOPILOT_TASK_TOOLS = [
 		name: "retry_task",
 		title: "Retry task",
 		description:
-			"Use it to run a failed or stopped task again, such as a get_inbox budget_stop or owner_end item once its cause is fixed (to change the prompt, start a new task instead). Pass optional host (local or cloud) to hand off the retry between your local runner and CodePanel Cloud. Queues the task again, so a runner claims it as its next attempt, and its earlier runs leave the inbox. A task already queued is left as it is, so the same call again changes nothing; a cancelled or succeeded task, one with a run in progress or one at its run limit is refused. Undo with cancel_task. Needs tasks:write. Returns { before, after }, each the task as get_task shows it.",
+			"Use it to run a failed or stopped task again, such as a get_inbox budget_stop or owner_end item once its cause is fixed (to change the prompt, start a new task instead). Pass optional host (local or cloud) to hand off the retry between your local runner and CodePanel Cloud, and for a routed or delegated task a tier (economy, balanced, frontier) or model (provider/modelId) to run it on next: a delegated task's report names the next tier when its run fails. Queues the task again, so a runner claims it as its next attempt, and its earlier runs leave the inbox. A task already queued is left as it is, so the same call again changes nothing; a cancelled or succeeded task, one with a run in progress or one at its run limit is refused. Undo with cancel_task. Needs tasks:write. Returns { before, after }, each the task as get_task shows it.",
 		input: {
 			taskId,
 			host: z
 				.enum(TASK_HOSTS)
 				.optional()
 				.describe("Optional host override to hand off the retry between local and cloud"),
+			tier: z
+				.enum(["economy", "balanced", "frontier"])
+				.optional()
+				.describe("The tier its next run is on; a routed task only"),
+			model: z
+				.string()
+				.optional()
+				.describe("provider/modelId its next run is on, instead of a tier"),
+			prefer: z
+				.enum(["open_weight", "any"])
+				.optional()
+				.describe("With tier: open_weight (default) ranks open-weight coding models first"),
 		},
 		output: { before: taskView, after: taskView },
 		writes: true,

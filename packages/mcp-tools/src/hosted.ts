@@ -51,6 +51,8 @@ export const HOSTED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"get_quality",
 	// Handing a task to a CodePanel coding agent.
 	"start_task",
+	"delegate_task",
+	"list_handoffs",
 	"list_tasks",
 	"get_task",
 	"cancel_task",
@@ -61,6 +63,7 @@ export const HOSTED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"get_run_diff",
 	"stop_run",
 	"get_inbox",
+	"wait_for_inbox",
 	"answer_batch",
 	"dismiss_inbox_item",
 	"list_coding_agents",

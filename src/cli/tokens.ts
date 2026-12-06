@@ -19,6 +19,7 @@ const BOOLEAN_FLAGS = new Set([
 	"default",
 	"probe",
 	"no-pins",
+	"no-escalate",
 	"undo",
 	"learn",
 ]);
@@ -29,6 +30,7 @@ const BOOLEAN_FLAGS = new Set([
  * these two sets.
  */
 const VALUE_FLAGS = new Set([
+	"known",
 	"auto-approve",
 	"run",
 	"interrupt",
@@ -48,6 +50,11 @@ const VALUE_FLAGS = new Set([
 	"cap",
 	"coding-agent",
 	"concurrency",
+	"base-branch",
+	"constraints",
+	"done-when",
+	"files",
+	"tier",
 	"coordinator-model",
 	"coordinator-provider",
 	"cost",
@@ -107,6 +114,7 @@ const VALUE_FLAGS = new Set([
 	"read-only",
 	"reason",
 	"repo",
+	"session",
 	"request-id",
 	"reviewer",
 	"role",

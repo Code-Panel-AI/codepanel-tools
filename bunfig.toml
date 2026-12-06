@@ -5,3 +5,8 @@ preload = ["./test/preload.ts"]
 
 [install]
 linker = "isolated"
+# A version published less than seven days ago is the riskiest one (a hijacked
+# maintainer account is usually caught within days), so local installs wait
+# as Dependabot's cooldown does. To take an advisory's fix sooner, pass
+# --minimum-release-age=0 to that one command and say so in the pull request.
+minimumReleaseAge = 604800

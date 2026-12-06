@@ -31,13 +31,23 @@ import {
 	TASK_STARTED_OUTPUT,
 	WAIT_RUN_OUTPUT,
 } from "./autopilotRunSchemas";
-import { repo, tool } from "./define";
+import { repo, type ToolContext, tool } from "./define";
 
 const runId = z.string().describe("Id of a run, from get_task's runs");
 const detail = z.boolean().optional();
 const MS = 1000;
-const DEFAULT_WAIT_SECONDS = 45;
-const MAX_WAIT_SECONDS = 600;
+/** A run or inbox wait returns within this by default, and never past the host's cap. */
+export const DEFAULT_WAIT_SECONDS = 45;
+export const MAX_WAIT_SECONDS = 600;
+
+/** A wait's timeout: the seconds asked (or the default), held to what the host allows. */
+export function cappedWaitMs(
+	context: ToolContext | undefined,
+	seconds: number | undefined,
+): number {
+	const asked = (seconds ?? DEFAULT_WAIT_SECONDS) * MS;
+	return context?.maxWaitMs === undefined ? asked : Math.min(asked, context.maxWaitMs);
+}
 
 export const START_TASK_TOOL = "start_task";
 
@@ -46,13 +56,15 @@ export const AUTOPILOT_RUN_TOOLS = [
 		name: START_TASK_TOOL,
 		title: "Start task",
 		description:
-			"Use it when the user wants work handed to a CodePanel coding agent: it queues a task on a connected repository. Pass repo (owner/name), title (one line) and prompt (up to 20,000 characters), and optionally who works it (codingAgentId from list_coding_agents, or teamId from list_teams; with neither, the repository's team or the account's default), host (local, the default, or cloud), prNumber and ticket. A runner creates the run when it claims the task: a local runner on this machine is woken and claims it at once (runnerWoken: true), else one with a checkout of the repository claims it on its next check, so the result has no run id yet; get_task lists the task's runs. Needs tasks:write. Returns { task, runnerWoken }. Undo with cancel_task.",
+			"Use it when the user wants work handed to a CodePanel coding agent: it queues a task on a connected repository. Pass repo (owner/name), title (one line) and prompt (up to 20,000 characters), and optionally who works it (codingAgentId from list_coding_agents, or teamId from list_teams; with neither, the repository's team or the account's default; with no team either, CodePanel routes it: a cheap call sizes the prompt to a list_models tier (small economy, medium balanced, large frontier; balanced if it fails), and an agent whose record here clears routing's bar wins; task.routedModel and task.routeReason say which and why), host (local, the default, or cloud), prNumber and ticket. A runner creates the run when it claims the task: a local runner on this machine is woken and claims it at once (runnerWoken: true), else one with a checkout of the repository claims it on its next check, so the result has no run id yet; get_task lists the task's runs. Needs tasks:write. Returns { task, runnerWoken }. Undo with cancel_task.",
 		input: {
 			repo,
 			codingAgentId: z
 				.string()
 				.optional()
-				.describe("Id of a coding agent, from list_coding_agents; leave out for a team"),
+				.describe(
+					"Id of a coding agent, from list_coding_agents; overrides routing. Leave out for a team or to route",
+				),
 			teamId: z
 				.string()
 				.optional()
@@ -78,6 +90,12 @@ export const AUTOPILOT_RUN_TOOLS = [
 				.optional()
 				.describe(
 					"The tracker ticket it works, such as TKT-008398: sent to the account's AI Gateway as metadata and held to the per-ticket cap",
+				),
+			land: z
+				.boolean()
+				.optional()
+				.describe(
+					"Land its pull request once the gate passes on the head: merge queue, else squash auto-merge (default: host cloud); see task.landing",
 				),
 		},
 		output: TASK_STARTED_OUTPUT,
@@ -131,12 +149,11 @@ export const AUTOPILOT_RUN_TOOLS = [
 		writes: false,
 		recover: RUN_RECOVERY,
 		run: async (c, a, context) => {
-			const asked = (a.timeoutSeconds ?? DEFAULT_WAIT_SECONDS) * MS;
 			const waited = await waitForRun(c, {
 				runId: a.runId,
 				until: a.until ?? "attention",
 				afterSeq: a.afterSeq ?? 0,
-				timeoutMs: context?.maxWaitMs === undefined ? asked : Math.min(asked, context.maxWaitMs),
+				timeoutMs: cappedWaitMs(context, a.timeoutSeconds),
 				signal: context?.signal,
 				progress: context?.progress,
 				sleep: context?.sleep,
