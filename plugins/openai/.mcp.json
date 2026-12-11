@@ -1,0 +1,19 @@
+{
+	"mcpServers": {
+		"codepanel": {
+			"type": "http",
+			"url": "https://codepanel.ai/mcp",
+			"extensions": {
+				"com.openai": {
+					"auth": {
+						"type": "oauth",
+						"authorizationUrl": "https://codepanel.ai/api/auth/oauth2/authorize",
+						"tokenUrl": "https://codepanel.ai/api/auth/oauth2/token",
+						"registrationUrl": "https://codepanel.ai/api/auth/oauth2/register",
+						"client": { "mode": "dcr" }
+					}
+				}
+			}
+		}
+	}
+}
