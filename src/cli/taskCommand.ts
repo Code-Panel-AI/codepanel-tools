@@ -58,6 +58,9 @@ const HANDOFF_TIERS = ["economy", "balanced", "frontier"] as const;
 type HandoffTier = (typeof HANDOFF_TIERS)[number];
 
 interface DelegateInput {
+	idempotencyKey?: string;
+	acceptanceCommand?: string;
+	land?: boolean;
 	repo: string;
 	title: string;
 	prompt: string;
@@ -96,6 +99,9 @@ function parseDelegate(first: string | undefined, rest: string[], r: FlagReader)
 		.filter(Boolean);
 	return defined({
 		kind: "task.delegate" as const,
+		idempotencyKey: r.flag("idempotency-key"),
+		acceptanceCommand: r.flag("acceptance-command"),
+		land: r.bool("no-land") ? false : undefined,
 		repo: repoArg(first),
 		title: required(r.flag("title"), "--title <title>"),
 		prompt: required(rest.join(" "), "a prompt saying what to do"),

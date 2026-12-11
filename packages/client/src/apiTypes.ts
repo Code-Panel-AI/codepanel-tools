@@ -245,6 +245,7 @@ export type Panel = {
 };
 
 export type Model = {
+	sampleCallUsd?: number;
 	inputUsdPerMTok: number | null;
 	outputUsdPerMTok: number | null;
 	typicalCallUsd: number | null;

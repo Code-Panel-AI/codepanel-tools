@@ -109,7 +109,7 @@ export async function execute(
 		case "panel.restore":
 			return executePanelPlan(command, client);
 		case "models":
-			return client.listModels();
+			return client.listModels(command.lowCost);
 		case "panel.addReviewer": {
 			const { kind: _, panelId, ...args } = command;
 			return client.addReviewer({ ...args, panelId: await panelIdOrDefault(client, panelId) });
@@ -273,7 +273,7 @@ export function format(command: Command, result: unknown): string {
 		case "panel.roles":
 			return formatRoles(result as RoleSummary[]);
 		case "models":
-			return formatModels(result as Model[]);
+			return formatModels(result as Model[], command.lowCost);
 		case "keys":
 			return formatKeys(result as KeyStatus[]);
 		case "review":

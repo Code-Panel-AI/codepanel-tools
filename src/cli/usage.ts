@@ -30,7 +30,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel panel [--repo <owner/name>]
   codepanel panel --panel <id>
   codepanel panel tools [--repo <owner/name>]
-  codepanel models
+  codepanel models [--low-cost]
   codepanel panel roles
   codepanel panel recommend [--cost low|medium|high] [--quality low|medium|high] [--repo <owner/name>] [--panel <id>] [--roles <id,id>] [--provider p] [--max-usd-per-pr <usd>]
   codepanel panel apply [--cost low|medium|high] [--quality low|medium|high] [--repo <owner/name>] [--panel <id>] [--roles <id,id>] [--provider p] [--max-usd-per-pr <usd>]
@@ -71,7 +71,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel decision override <id> <text...> [--reason text] [--learn]
   codepanel presence [--intent text] [--agent name] [--session-key key]
   codepanel task start <owner/name> [--coding-agent <id>] [--team <id>] [--ticket <key>] --title <title> <prompt...>
-  codepanel task delegate <owner/name> --title <title> [--tier economy|balanced|frontier] [--base-branch <b>] [--context text] [--files a,b] [--constraints text] [--done-when text] [--session <key>] [--no-escalate] <prompt...>
+  codepanel task delegate <owner/name> --title <title> [--tier economy|balanced|frontier] [--base-branch <b>] [--context text] [--files a,b] [--constraints text] [--done-when text] [--session <key>] [--no-escalate] [--no-land] [--idempotency-key <uuid>] [--acceptance-command <command>] <prompt...>
   codepanel task delegate <owner/name> --title <title> --model <provider/id> <prompt...>
   codepanel task handoffs [--session <key>] [--repo <owner/name>] [--limit <n>]
   codepanel task get <taskId>
