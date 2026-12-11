@@ -4,7 +4,7 @@ Agent-to-agent AI pull request review: a panel of models reviews the PR, then yo
 
 [CodePanel](https://codepanel.ai) reviews GitHub pull requests with a panel of
 AI models and posts one review. This repository holds its clients: a remote
-MCP server (nothing to install), a Claude Code plugin, a CLI and a local MCP
+MCP server (nothing to install), plugins for Claude Code, ChatGPT and Codex, a CLI and a local MCP
 server. CodePanel itself is a hosted service.
 
 [![codepanel-tools MCP server](https://glama.ai/mcp/servers/Code-Panel-AI/codepanel-tools/badges/score.svg)](https://glama.ai/mcp/servers/Code-Panel-AI/codepanel-tools)
@@ -31,7 +31,18 @@ because provider keys and spending limits are never entered through an agent.
    claude plugin install codepanel@codepanel
    ```
 
-   Codex, Cursor, Gemini CLI, VS Code: one command each in [Install in one command](https://codepanel.ai/docs/install).
+   For Codex, install the plugin and sign in with GitHub when prompted.
+
+   ```bash
+   codex plugin marketplace add Code-Panel-AI/codepanel-tools
+   codex plugin add codepanel@codepanel
+   ```
+
+   For ChatGPT, [download the plugin ZIP](https://github.com/Code-Panel-AI/codepanel-tools/releases/download/openai-1.0.0/codepanel.zip)
+   and follow the [connection instructions](https://codepanel.ai/docs/claude-and-chatgpt).
+   Ask CodePanel which account is connected to verify access.
+
+   Cursor, Gemini CLI, VS Code: one command each in [Install in one command](https://codepanel.ai/docs/install).
    Other agents can load the skills with `npx skills add Code-Panel-AI/codepanel-tools`.
 2. **Set the repository up.** Run `/codepanel:codepanel-setup` (the
    `codepanel-setup` skill) to write `.codepanel/rules.md` from the repo's
