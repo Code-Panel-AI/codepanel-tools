@@ -63,8 +63,10 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			if (rest[0] === "order") return parseKeyOrder(rest.slice(1), r);
 			noExtra(rest);
 			return { kind: group };
-		case "whoami":
 		case "models":
+			noExtra(rest);
+			return r.bool("low-cost") ? { kind: group, lowCost: true } : { kind: group };
+		case "whoami":
 		case "logout":
 			noExtra(rest);
 			return { kind: group };

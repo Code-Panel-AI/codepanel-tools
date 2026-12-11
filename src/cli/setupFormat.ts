@@ -88,7 +88,17 @@ export function formatPanels(panels: Panel[]): string {
 		.join("\n\n");
 }
 
-export function formatModels(models: Model[]): string {
+export function formatModels(models: Model[], lowCost = false): string {
+	if (lowCost) {
+		const priced = models.filter((m) => m.sampleCallUsd !== undefined);
+		if (!priced.length)
+			return "No low-cost options confirmed. Check provider keys and credits or run codepanel models.";
+		return [
+			"USD per 10k input + 1k output tokens. A task can make many calls. Cloud time is separate.",
+			...priced.map((m) => `${m.provider}/${m.id}  $${m.sampleCallUsd?.toFixed(6)}  ${m.source}`),
+			"Pass --model provider/id to codepanel task delegate for a focused test, docs edit or investigation.",
+		].join("\n");
+	}
 	if (models.length === 0)
 		return "No models reachable. Add a working key in Settings → Provider keys.";
 	return models

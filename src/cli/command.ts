@@ -49,7 +49,7 @@ export type Command =
 	| RunnersCommand
 	| { kind: "help" }
 	| { kind: "whoami" }
-	| { kind: "models" }
+	| { kind: "models"; lowCost?: boolean }
 	| { kind: "keys" }
 	| { kind: "login"; url?: string; scopes?: string; name?: string }
 	| { kind: "logout" }

@@ -46,6 +46,7 @@ export const DELEGATE_TOOLS = [
 			"Use it for follow-up work your session will not do itself (a test to add, a fix outside the change at hand): a CodePanel cloud agent does it and opens a pull request that CodePanel reviews and lands. Brief it as a colleague with no access to this conversation: prompt, context (what you found), files, constraints, doneWhen (the check that proves it). tier economy (default) prefers a cheap open-weight coding model (GLM-5.3 Flash), balanced DeepSeek V4 Pro, frontier the strongest reachable; or name model (provider/modelId). Push your branch and pass baseBranch; pass handoff { from, session (a key such as your git branch), prNumber (your pull request: the report is posted there too) }. A run that fails on its tier climbs one tier on its own, once (report.escalation says so; handoff.escalate false turns it off). list_handoffs with that session, or get_task's task.report, is the result (state, summary, prNumber, nextAction). Needs tasks:write. Undo with cancel_task.",
 		input: {
 			repo,
+			idempotencyKey: z.string().min(1).max(128).optional().describe("Use a fresh UUID per launch and reuse it unchanged on transport retries."),
 			title: z.string().describe("One line naming the work"),
 			prompt: z.string().describe("What the agent should do"),
 			context: z
@@ -54,6 +55,15 @@ export const DELEGATE_TOOLS = [
 				.describe("What your session already knows: findings, decisions, dead ends"),
 			files: z.array(z.string()).optional().describe("Paths to start from, up to 50"),
 			constraints: z.string().optional().describe("What not to change, conventions to keep"),
+			acceptanceCommand: z
+				.string()
+				.trim()
+				.min(1)
+				.max(500)
+				.optional()
+				.describe(
+					"Run this command before completion under the task’s permissions. Use for a required check.",
+				),
 			doneWhen: z
 				.string()
 				.optional()

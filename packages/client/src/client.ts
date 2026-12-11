@@ -548,7 +548,8 @@ export class CodePanelClient {
 		this.request<import("./apiTypes").ReviewerCapabilities>("GET", "/reviewer-tools", args);
 	listPanels = (filter: { repo?: string; panelId?: string } = {}) =>
 		this.request<Panel[]>("GET", "/panels", filter);
-	listModels = () => this.request<Model[]>("GET", "/models");
+	listModels = (lowCost = false) =>
+		this.request<Model[]>("GET", "/models", lowCost ? { lowCost: "true" } : {});
 	listRoles = () => this.request<RoleSummary[]>("GET", "/roles");
 	addReviewer = (args: {
 		panelId: string;

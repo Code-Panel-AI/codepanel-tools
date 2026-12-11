@@ -20,6 +20,8 @@ const BOOLEAN_FLAGS = new Set([
 	"probe",
 	"no-pins",
 	"no-escalate",
+	"no-land",
+	"low-cost",
 	"undo",
 	"learn",
 ]);
@@ -52,6 +54,8 @@ const VALUE_FLAGS = new Set([
 	"concurrency",
 	"base-branch",
 	"constraints",
+	"idempotency-key",
+	"acceptance-command",
 	"done-when",
 	"files",
 	"tier",

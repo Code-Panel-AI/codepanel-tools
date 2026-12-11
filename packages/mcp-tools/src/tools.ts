@@ -201,10 +201,15 @@ export const ALL_TOOLS: ToolDef[] = [
 		name: "list_models",
 		title: "List models",
 		description:
-			"Models the user's provider keys can reach, with prices and explicit tier rankings. Null prices mean cost unknown; spending limits refuse unpriced calls. Tier labels are recommendations, not model capabilities. Panel members can only use models listed here.",
-		input: {},
+			"Pass lowCost true for affordable tool models sorted by sampleCallUsd (10k input, 1k output, up to $0.01 per call excluding compute). Use provider/id as delegate_task model for a focused test or docs fix. Models reachable via keys or credits, with prices and explicit tier rankings. Null prices mean cost unknown; spending limits refuse unpriced calls. Tier labels are recommendations, not model capabilities. Panel members can only use models listed here.",
+		input: {
+			lowCost: z
+				.boolean()
+				.optional()
+				.describe("Only tool models costing at most one cent per sample call"),
+		},
 		writes: false,
-		run: (c) => c.listModels(),
+		run: (c, args) => c.listModels(args.lowCost),
 	}),
 	tool({
 		name: "list_roles",

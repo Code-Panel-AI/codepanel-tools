@@ -16,6 +16,8 @@ export interface HandoffsCommand {
 }
 
 interface Report {
+	verification?: string;
+	landing?: string;
 	state: string;
 	summary: string | null;
 	nextAction: string;
@@ -68,6 +70,8 @@ export function reportLines(task: object): string[] {
 	if (!report) return [];
 	return [
 		`Report: ${report.state}. Next: ${report.nextAction}`,
+		...(report.verification ? [`Checks: ${report.verification}.`] : []),
+		...(report.landing ? [`Landing: ${report.landing}.`] : []),
 		...(report.summary ? [`Summary (the cloud agent's words): ${printable(report.summary)}`] : []),
 	];
 }
