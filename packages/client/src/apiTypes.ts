@@ -5,6 +5,8 @@
  * public codepanel-tools copy takes this file as it is (tools/export).
  */
 
+import type { AskKind } from "./sessionLiterals";
+
 /** A document id. The table name only documents what the id refers to. */
 export type Id<_Table extends string> = string;
 
@@ -4787,7 +4789,27 @@ export type ChildEnded = {
 	recorded: boolean;
 };
 
+export type InboxSubject = {
+	sessionId: string | null;
+	repo: string;
+	prNumber: number | null;
+	decision: string | null;
+	artifactId?: string | null;
+	proposalId?: string | null;
+	repoId?: string | null;
+	/** The ask behind it, for get_ticket and answer_ticket. */
+	ticketId?: string | null;
+};
+
 export type Inbox = {
+	nextCursor?: string | null;
+	totals?: {
+		nextDeadlineAt?: number;
+		waiting: number;
+		byProject: { repo: string | null; waiting: number }[];
+	};
+	asOf?: number;
+	scoped?: boolean;
 	items: {
 		nextAction: string;
 		id: string;
@@ -4796,7 +4818,10 @@ export type Inbox = {
 		summary: string;
 		blocks: number;
 		since: number;
+		deadlineAt?: number;
 		targets: InboxTarget[];
+		subject?: InboxSubject;
+		ticket?: InboxTicket;
 	}[];
 	cut: boolean;
 	stats: {
@@ -4811,6 +4836,67 @@ export type Inbox = {
 		dayCapUsd: number;
 	};
 };
+
+/** What an agent asked a person, on a `ticket` inbox item. */
+export type InboxTicket = {
+	id: string;
+	details: string | null;
+	choices: string[];
+	suggested: string | null;
+	suggestedChoice: string | null;
+	openedBy: string | null;
+	openedVia: string | null;
+	repo: string | null;
+	/** Why an agent passed it to a person; null when it was asked of a person directly. */
+	escalation: string | null;
+	escalatedBy: string | null;
+};
+
+/**
+ * A ticket (POST /api/v1/tickets and the routes next to it): anything that
+ * waits on a person or an agent, and how it closed. Kind `ticket` is a
+ * question an agent asked; every other kind is an ask a run, review or
+ * decision opened, settled through answer_ticket all the same.
+ */
+export type Ticket = {
+	id: string;
+	kind: AskKind;
+	state: "open" | "closed";
+	resolution: "answered" | "dismissed" | "withdrawn" | null;
+	question: string;
+	details: string | null;
+	choices: string[];
+	suggested: string | null;
+	suggestedChoice: string | null;
+	repo: string | null;
+	openedBy: string | null;
+	openedVia: string | null;
+	answer: string | null;
+	answeredBy: string | null;
+	/** Who it waits on: a person in the Inbox, or the account's agents. */
+	assignee: "person" | "agents";
+	/** The agent holding an agents' ticket, until claimedUntil; null when none holds it. */
+	claimedBy: string | null;
+	claimedUntil: number | null;
+	escalation: string | null;
+	escalatedBy: string | null;
+	/** What it is about: the run and its task, the interrupt, the pull request, the decision (D4). */
+	links: {
+		sessionId: string | null;
+		runId: string | null;
+		taskId: string | null;
+		interruptId: string | null;
+		prNumber: number | null;
+		decision: string | null;
+	};
+	createdAt: number;
+	closedAt: number | null;
+	nextAction: string;
+};
+
+export type TicketChange = { before: Ticket; after: Ticket };
+
+export type TicketList = { tickets: Ticket[]; cut: boolean; nextCursor: string | null };
 
 export type InboxAnswered = {
 	answered: number;
@@ -5507,20 +5593,33 @@ export type RunnerState = "unknown" | "online" | "offline";
 export type InboxKind =
 	| "question"
 	| "review_blocked"
+	| "review_paused"
+	| "review_escalated"
+	| "decision_escalated"
+	| "design_objection"
 	| "permission"
 	| "budget_stop"
 	| "plan_stop"
 	| "owner_end"
-	| "rule_off";
+	| "rule_off"
+	| "key_no_credits"
+	| "key_failed"
+	| "event_endpoint_disabled"
+	| "policy_baseline_alert"
+	| "main_red_timeout"
+	| "approval_dismiss_failed"
+	| "ticket";
 
 export type InboxTarget = {
-	runId: Id<"agentRuns">;
-	taskId: Id<"agentTasks">;
+	runId: string;
+	taskId: string;
 	interruptId: string | null;
+	/** The ask that waits on this run, for get_ticket and answer_ticket; null for a blocked subtask. */
+	ticketId?: string | null;
 	title: string;
 	repo: string | null;
 	modelId: string;
-	teamId: Id<"teams"> | null;
+	teamId: string | null;
 };
 
 export type PresenceState = {

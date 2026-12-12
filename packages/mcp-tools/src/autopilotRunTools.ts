@@ -6,6 +6,7 @@
  * `reason` and the `nextAction` to take (convex/lib/runRefusal.ts).
  */
 import { followTask } from "./followTask";
+import { REPLY_MAX_CHARS } from "../../client/src/sessionLiterals";
 import { z } from "zod";
 import { RUN_MESSAGE_MODES, TASK_HOSTS } from "../../client/src/agentLiterals";
 import type {
@@ -175,7 +176,8 @@ export const AUTOPILOT_RUN_TOOLS = [
 			answer: z.enum(["allow", "deny", "reply"]),
 			text: z
 				.string()
-				.max(4_000)
+				.trim()
+				.max(REPLY_MAX_CHARS)
 				.optional()
 				.describe("With answer reply: what the agent should do, up to 4,000 characters"),
 			agent: z.string().optional().describe("Your name, recorded as who answered"),

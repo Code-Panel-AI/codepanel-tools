@@ -9,11 +9,16 @@
  */
 import { z } from "zod";
 import { RUN_ATTENTION } from "../../client/src/agentLiterals";
-import type { Inbox, InboxAnswered, InboxDismissed } from "../../client/src/apiTypes";
-import { INBOX_KEY_LENGTH, MAX_KNOWN_KEYS, waitForInbox } from "../../client/src/waitInbox";
+import type { InboxAnswered, InboxDismissed } from "../../client/src/apiTypes";
+import {
+	INBOX_KEY_LENGTH,
+	MAX_KNOWN_KEYS,
+	readInbox,
+	waitForInbox,
+} from "../../client/src/waitInbox";
 import { INBOX_RECOVERY, READ_RECOVERY } from "./agentAppRecovery";
 import { interruptView } from "./autopilotRunSchemas";
-import { cappedWaitMs, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS } from "./autopilotRunTools";
+import { cappedWaitMs, MAX_WAIT_SECONDS } from "./autopilotRunTools";
 import { tool } from "./define";
 
 /** The inbox's item kinds, as convex/autopilot/inboxView.ts lists them. */
@@ -21,11 +26,21 @@ const INBOX_KINDS = [
 	"permission",
 	"question",
 	"review_blocked",
+	"review_paused",
+	"review_escalated",
+	"decision_escalated",
+	"design_objection",
 	"budget_stop",
 	"plan_stop",
 	"owner_end",
 	"rule_off",
 	"key_no_credits",
+	"key_failed",
+	"event_endpoint_disabled",
+	"policy_baseline_alert",
+	"main_red_timeout",
+	"approval_dismiss_failed",
+	"ticket",
 ] as const;
 
 /** The most targets one answer_batch call takes (convex/autopilot/inboxActions.ts). */
@@ -48,7 +63,50 @@ const item = z.object({
 	summary: z.string().describe("What it waits on, e.g. May the agent run: bun test?"),
 	blocks: z.number().describe("How many runs it holds up; the inbox is sorted by it"),
 	since: z.number().describe("Epoch ms it started waiting"),
+	deadlineAt: z
+		.number()
+		.optional()
+		.describe("First interrupt deadline in epoch ms. Refresh the group at this time."),
 	targets: z.array(target).describe("The runs (and interrupts) one answer settles"),
+	subject: z
+		.object({
+			sessionId: z.string().nullable(),
+			repo: z.string(),
+			prNumber: z.number().nullable(),
+			decision: z.string().nullable().describe("The decision's ref, e.g. D4"),
+			artifactId: z
+				.string()
+				.nullable()
+				.optional()
+				.describe("The design artifact id, for design_objection"),
+			proposalId: z
+				.string()
+				.nullable()
+				.optional()
+				.describe("The tightening proposal id, for policy_baseline_alert"),
+			repoId: z
+				.string()
+				.nullable()
+				.optional()
+				.describe("The repository id, for policy_baseline_alert"),
+		})
+		.optional()
+		.describe(
+			"What a review_blocked (a blocked pull request), review_paused (blocked at the round limit), review_escalated, decision_escalated, or design_objection item is about; it has no targets",
+		),
+	ticket: z
+		.object({
+			id: z.string().describe("For answer_ticket"),
+			details: z.string().nullable(),
+			choices: z.array(z.string()).describe("Empty means a reply in words"),
+			suggested: z.string().nullable(),
+			suggestedChoice: z.string().nullable(),
+			openedBy: z.string().nullable(),
+			openedVia: z.string().nullable().describe("The verified token's or app's name"),
+			repo: z.string().nullable(),
+		})
+		.optional()
+		.describe("What an agent asked a person, for a ticket item"),
 	nextAction: z.string().describe("The call that settles it"),
 });
 
@@ -75,7 +133,7 @@ const dismissView = z.object({
 		.enum(RUN_ATTENTION)
 		.nullable()
 		.describe(
-			"Why the run is in the inbox (budget_cap, plan_required, needs_owner, stuck, network_needed, spend_limit, runner_lost, gateway_unreachable); null when it is not",
+			"Why the run is in the inbox (budget_cap, plan_required, needs_owner, stuck, network_needed, spend_limit, blocked, runner_lost, gateway_unreachable); null when it is not",
 		),
 });
 
@@ -84,17 +142,55 @@ export const INBOX_TOOLS = [
 		name: "get_inbox",
 		title: "Get inbox",
 		description:
-			"Use it to see everything across the account's runs that waits on the owner, and settle it in as few calls as possible. Items are sorted by blocks (how many runs each holds up); each has an id, kind (permission|question|review_blocked|budget_stop|plan_stop|owner_end|rule_off|key_no_credits), summary, since (epoch ms), targets (each with runId, taskId, interruptId, title, repo, modelId, teamId) and nextAction, the call that settles it: answer_batch for a permission over every target, answer_interrupt for a question, retry_task or dismiss_inbox_item for an ended run (an owner_end with reason runner_lost is a run whose runner stopped answering, which CodePanel ended; retry_task runs it again; a plan_stop needs the account's owner to subscribe first: agent runs need a plan), turning the rule back on (dashboard or CLI) for a rule_off item (an autopilot rule CodePanel turned off after 3 failed tasks; its id is rule:<ruleId> and it has no targets), and for a key_no_credits item (an own provider key whose account ran out of credits, id key:<provider>, no targets) adding credits with that provider or moving the seats on it to CodePanel credits or another provider (update_reviewer); it leaves once a call on the key succeeds, or after a day. cut: true means more interrupts wait than one read holds; settle these and read again. stats: running, queued and waiting tasks, succeededToday, mergeRate of the latest agent pull requests (null with none closed), and spentTodayUsd against dayCapUsd.",
-		input: {},
-		output: { items: z.array(item), cut: z.boolean(), stats },
+			"Use it to see everything across the account's runs that waits on the owner, and settle it in as few calls as possible. On the first batch, totals counts matching items before batch limits by project. A null repo means account-wide. Refresh at the first deadlineAt on a group before answering it (compare to asOf, both epoch ms). Items are sorted by blocks (how many runs each holds up); each has an id, kind (permission|question|review_blocked|review_escalated|decision_escalated|design_objection|budget_stop|plan_stop|owner_end|rule_off|key_no_credits|key_failed|event_endpoint_disabled), summary, since (epoch ms), targets (each with runId, taskId, interruptId, title, repo, modelId, teamId) and nextAction, the call that settles it: answer_batch for a permission over every target, answer_interrupt for a question, retry_task or dismiss_inbox_item for an ended run (an owner_end with reason blocked is a run whose agent reported its task or environment broken: get_run reads its problem; an owner_end with reason runner_lost is a run whose runner stopped answering, which CodePanel ended; retry_task runs it again; a plan_stop needs the account's owner to subscribe first: agent runs need a plan), for a review_blocked item with a subject (a pull request whose CodePanel status fails: if you wrote it, get_review on subject.repo and subject.prNumber, then fix and push or rate each finding), a person's call for a review_escalated item (findings the review hands to a person, on subject.repo and subject.prNumber: get_review, then they fix, dismiss or rate each), a decision_escalated one (subject.decision: get_decision, then they answer with override_decision), or a design_objection one (open blocking objection on subject.artifactId: get_artifact, revise or reply, then resolve_artifact_comment), turning the rule back on (dashboard or CLI) for a rule_off item (an autopilot rule CodePanel turned off after 3 failed tasks; its id is rule:<ruleId> and it has no targets), and for a key_no_credits item (an own provider key whose account ran out of credits, id key:<provider>, no targets) adding credits with that provider or moving the seats on it to CodePanel credits or another provider (update_reviewer); it leaves once a call on the key succeeds, or after a day. A ticket item (id ticket:<id>, no targets) is a question an agent asked a person with open_ticket: the person answers it with answer_ticket (ticket.id, one of ticket.choices or a reply) or dismisses it. A key_failed item (an own provider key the provider rejected or said expired, id key_failed:<provider>, no targets) needs the owner to replace the key in the browser at Settings; its summary says whether they were already emailed, so tell them once and carry on; it leaves when the key is saved. An event_endpoint_disabled item (an event endpoint CodePanel turned off after its deliveries kept failing, id event_endpoint:<endpointId>, no targets): fix the receiver, then enable_event_endpoint; list_event_deliveries shows what it missed. When cut is true, pass nextCursor as cursor with unchanged filters to continue. Only act on returned targets. stats: running, queued and waiting tasks, succeededToday, mergeRate of the latest agent pull requests (null with none closed), and spentTodayUsd against dayCapUsd.",
+		input: {
+			cursor: z
+				.string()
+				.min(1)
+				.max(2048)
+				.optional()
+				.describe("Pass nextCursor with unchanged filters."),
+			repo: z
+				.string()
+				.optional()
+				.describe("Only this project (owner/name). Stats remain account-wide."),
+			search: z
+				.string()
+				.max(120)
+				.optional()
+				.describe(
+					"Literal search before limits and grouping. Only matching runs appear in permission groups.",
+				),
+			item: z
+				.string()
+				.min(1)
+				.max(512)
+				.optional()
+				.describe("Exact open item ID. A permission ID selects just the named request."),
+		},
+		output: {
+			nextCursor: z.string().nullable().optional(),
+			totals: z
+				.object({
+					nextDeadlineAt: z.number().optional(),
+					waiting: z.number(),
+					byProject: z.array(z.object({ repo: z.string().nullable(), waiting: z.number() })),
+				})
+				.optional(),
+			asOf: z.number().optional(),
+			items: z.array(item),
+			cut: z.boolean(),
+			stats,
+			scoped: z.boolean().optional(),
+		},
 		writes: false,
 		recover: READ_RECOVERY,
-		run: (c) => c.request<Inbox>("GET", "/inbox"),
+		run: (c, args) => readInbox(c, args),
 	}),
 	tool({
 		name: "wait_for_inbox",
 		title: "Wait for inbox",
-		description: `Use it in a main session over many runs instead of polling get_inbox: blocks until an item the autopilot could not settle is new. Pass known from the previous call (none at first: returns at once if anything waits). status needs_you: fresh holds the new items (get_inbox's shape plus key); timeout: call again with known. An item left for the owner does not wake you twice. cut: true means more wait than one read holds and a new item past the cut cannot wake you: settle some first. Returns within about ${DEFAULT_WAIT_SECONDS}s by default, capped by the server.`,
+		description: `Use it in a main session over many runs instead of polling get_inbox: blocks until an item the autopilot could not settle is new. Pass known from the previous call (none at first: returns at once if anything waits). status needs_you: fresh holds the new items (get_inbox's shape plus key); timeout: call again with known. An item left for the owner does not wake you twice. cut: true means more wait than one read holds and a new item past the cut cannot wake you: settle some first. One call blocks as long as your client allows, or timeoutSeconds when shorter.`,
 		input: {
 			known: z
 				.array(z.string().max(INBOX_KEY_LENGTH))
@@ -107,9 +203,7 @@ export const INBOX_TOOLS = [
 				.positive()
 				.max(MAX_WAIT_SECONDS)
 				.optional()
-				.describe(
-					`Seconds to wait, default ${DEFAULT_WAIT_SECONDS}; the server's own cap wins when shorter`,
-				),
+				.describe("Seconds to wait, default your client's limit; that limit wins when shorter"),
 		},
 		output: {
 			status: z.enum(["needs_you", "timeout"]),

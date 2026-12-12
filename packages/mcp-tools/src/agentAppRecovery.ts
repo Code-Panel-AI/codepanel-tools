@@ -17,7 +17,7 @@ const COMMON: Recovery = {
 		"Make the same call once more; if it fails again, report it with send_feedback_to_codepanel.",
 };
 
-function recovery(own: Recovery): Recovery {
+export function recovery(own: Recovery): Recovery {
 	return { ...COMMON, ...own };
 }
 

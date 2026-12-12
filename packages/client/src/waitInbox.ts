@@ -16,6 +16,23 @@
 import type { Inbox } from "./apiTypes";
 import type { CodePanelClient } from "./client";
 
+/** An older server ignores filters. Never offer its broader permission groups for a scoped answer. */
+export async function readInbox(
+	client: CodePanelClient,
+	filters: { cursor?: string; repo?: string; item?: string; search?: string },
+) {
+	const query = { ...filters, search: filters.search?.trim() || undefined };
+	const result = await client.request<Inbox>("GET", "/inbox", query);
+	if (
+		((query.repo || query.item || query.search || query.cursor) && !result.scoped) ||
+		(query.cursor !== undefined && result.nextCursor === undefined)
+	)
+		throw new Error(
+			"The server did not apply the Inbox filters. Update the server or list the entire inbox.",
+		);
+	return result;
+}
+
 export type InboxItem = Inbox["items"][number];
 export type KeyedInboxItem = InboxItem & { key: string };
 
