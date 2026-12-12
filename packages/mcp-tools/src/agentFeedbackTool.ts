@@ -37,7 +37,7 @@ export const AGENT_FEEDBACK_TOOLS = [
 				.max(MAX_PROPOSED_FIX)
 				.optional()
 				.describe(
-					"The change to CodePanel that would have helped, e.g. 'list_findings could take a severity filter'",
+					"The change to CodePanel that would have helped, e.g. 'get_review could take a severity filter'",
 				),
 			tool: z
 				.string()

@@ -6,14 +6,18 @@
  *   codepanel connections add <name> --environment dev|staging|production --tools a,b
  *       [--read-only a] [--agents id,id] (--url <https url> | -- <command> [args...])
  *   codepanel connections remove <name>
+ *   (check, catalog, pause, resume, tool and approve: connectionsManage.ts)
  *
  * `add` starts or calls the server here first and pins each named tool by
- * the hash of what it lists now, so what is approved is what was seen. On
- * a production connection only the tools named in --read-only are ever
- * offered to a run. Adding a name that exists replaces it. A token adds
- * http connections; a local program (`-- <command>`) is refused unless it
- * only narrows one the owner added, and the refusal prints what the owner
- * pastes in the dashboard.
+ * the hash of what it lists now, so what is approved is what was seen.
+ * `add --url` without --tools saves the server unpinned and has
+ * CodePanel's server check it with any credential the owner entered in the
+ * browser; that check pins every listed tool, each asking first. A
+ * production connection
+ * offers a run only the tools marked read-only (--read-only names them).
+ * Adding a name that exists replaces it. A token adds http connections; a local program
+ * (`-- <command>`) is refused unless it only narrows one the owner added,
+ * and the refusal prints what the owner pastes in the dashboard.
  */
 import type {
 	ConnectionAdded,
@@ -26,6 +30,13 @@ import {
 	type InspectTarget,
 	inspectServer,
 } from "@codepanel/client/mcpInspect";
+import {
+	executeManage,
+	formatManage,
+	MANAGE_VERBS,
+	type ManageCommand,
+	parseManage,
+} from "./connectionsManage";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -45,10 +56,12 @@ export type ConnectionsCommand =
 			readOnly: string[];
 			agentIds?: string[];
 	  }
-	| { kind: "connections.remove"; name: string };
+	| { kind: "connections.remove"; name: string }
+	| ManageCommand;
 
 interface FlagReader {
 	flag(name: string): string | undefined;
+	bool(name: string): boolean;
 }
 
 function list(value: string | undefined): string[] {
@@ -75,7 +88,8 @@ function parseAdd(name: string | undefined, rest: string[], r: FlagReader): Conn
 		throw new UsageError("expected --url <url> or -- <command> [args...]");
 	}
 	const tools = list(r.flag("tools"));
-	if (tools.length === 0) throw new UsageError("--tools is required: the tools to approve");
+	if (tools.length === 0 && url === undefined)
+		throw new UsageError("--tools is required for a local program: the tools to approve");
 	const readOnly = list(r.flag("read-only"));
 	const stray = readOnly.filter((t) => !tools.includes(t));
 	if (stray.length > 0)
@@ -110,7 +124,10 @@ export function parseConnections(positionals: string[], r: FlagReader): Connecti
 		return { kind: "connections.remove", name };
 	}
 	if (verb === "add") return parseAdd(name, rest, r);
-	throw new UsageError("expected connections, connections add or connections remove");
+	if (MANAGE_VERBS.has(verb)) return parseManage(verb, name, rest, r);
+	throw new UsageError(
+		`expected connections, or connections add, remove or one of ${[...MANAGE_VERBS].join(", ")}`,
+	);
 }
 
 function pins(command: ConnectionsCommand & { kind: "connections.add" }, seen: InspectedTool[]) {
@@ -139,6 +156,8 @@ export async function executeConnections(
 			name: command.name,
 		});
 	}
+	if (command.kind !== "connections.add") return executeManage(command, client);
+	if (command.tools.length === 0) return addUnpinned(command, client);
 	const tools = pins(command, await inspect(command.target));
 	const where =
 		"url" in command.target
@@ -157,6 +176,33 @@ export async function executeConnections(
 }
 
 /**
+ * An http server added without --tools: saved unpinned, then checked from
+ * CodePanel's server, whose first successful check pins what it lists. A
+ * server that needs a sign-in answers needs_auth with the page to send the
+ * owner to.
+ */
+async function addUnpinned(
+	command: ConnectionsCommand & { kind: "connections.add" },
+	client: CodePanelClient,
+) {
+	const url = "url" in command.target ? command.target.url : "";
+	const added = await client.request<ConnectionAdded>("POST", "/autopilot/connections", {
+		name: command.name,
+		environment: command.environment,
+		transport: "http",
+		url,
+		tools: [],
+		agentIds: command.agentIds,
+	});
+	await client.request("POST", "/autopilot/connections/inspect", { name: command.name });
+	const { connections } = await client.request<ConnectionList>("GET", "/autopilot/connections");
+	return {
+		...added,
+		connection: connections.find((c) => c.name === command.name) ?? added.connection,
+	};
+}
+
+/**
  * A token cannot add a local program (stdio), so the server refuses it with
  * the dashboard as nextAction. The pins were just taken here, where the
  * program runs, so the refusal carries them for the owner to paste in the
@@ -165,7 +211,7 @@ export async function executeConnections(
 function ownerHandoff(error: unknown, body: { transport: string }): CodePanelError | null {
 	if (!(error instanceof CodePanelError) || error.status !== FORBIDDEN) return null;
 	if (body.transport !== "stdio" || error.code !== "forbidden") return null;
-	const paste = `The account owner pastes this in Settings → MCP & integrations → Add a local program:\n${JSON.stringify(body)}`;
+	const paste = `The account owner pastes this in Settings → Connectors → Local program:\n${JSON.stringify(body)}`;
 	return new CodePanelError(error.status, `${error.message}\n${paste}`, error.details);
 }
 
@@ -174,12 +220,19 @@ type View = ConnectionList["connections"][number];
 function describe(c: View): string {
 	const where = c.transport === "http" ? c.url : [c.command, ...c.args].join(" ");
 	const agents = c.agentIds === null ? "every agent" : `agents ${c.agentIds.join(", ")}`;
-	const tools = c.tools.map((t) => `${t.name}${t.readOnly ? " (read-only)" : ""}`).join(", ");
+	const tools = c.tools
+		.map(
+			(t) =>
+				`${t.name}${t.readOnly ? " (read-only)" : ""}${t.approval === "allow" ? "" : ` [${t.approval}]`}`,
+		)
+		.join(", ");
 	const held =
 		c.transport === "stdio" && c.addedIn !== "dashboard"
 			? "\n  not started: a token added this local program; the owner adds it again in the dashboard"
 			: "";
-	return `${c.name} [${c.environment}, ${c.transport}] ${where}\n  granted to ${agents}; tools: ${tools || "none"}${held}`;
+	const next = c.nextAction ? `\n  next: ${c.nextAction}` : "";
+	const auth = c.auth.wag ? "signs in as each run (WAG)" : `auth ${c.auth.kind}`;
+	return `${c.name} [${c.status}, ${c.environment}, ${c.transport}, ${auth}] ${where}\n  granted to ${agents}; tools: ${tools || "none"}${held}${next}`;
 }
 
 /** The add command that brings a removed connection back, from its endpoint and tool names. */
@@ -190,6 +243,10 @@ function restoreCommand(c: View): string {
 		.map((t) => t.name)
 		.join(",");
 	const agents = c.agentIds === null ? "" : ` --agents ${c.agentIds.join(",")}`;
+	if (c.auth.wag) {
+		// Signing in as each run is the owner's to set again, in the browser, as a credential is.
+		return `codepanel connections add ${c.name} --environment ${c.environment}${agents} --url ${c.url}  (then the owner sets Authenticate with WAG in Settings → Connectors)`;
+	}
 	const flags = `--environment ${c.environment} --tools ${tools}${readOnly ? ` --read-only ${readOnly}` : ""}${agents}`;
 	const where =
 		c.transport === "http" ? `--url ${c.url}` : `-- ${[c.command, ...c.args].join(" ")}`;
@@ -215,11 +272,15 @@ export function formatConnections(command: ConnectionsCommand, result: unknown):
 				: `${restoreCommand(removed)}\n(add inspects the server again and pins what it lists now.)`;
 		return `Removed ${describe(removed)}\nTo restore it: ${restore}`;
 	}
+	if (command.kind !== "connections.add") return formatManage(command, result);
 	const { connection, replaced } = result as ConnectionAdded;
 	const verb = replaced === null ? "Added" : "Replaced";
+	const status = connection.nextAction
+		? `\nStatus: ${connection.status}. ${connection.nextAction}`
+		: "";
 	const undo =
 		replaced === null
 			? `Undo: codepanel connections remove ${connection.name}`
 			: "The previous pins are in the --json output's replaced field.";
-	return `${verb} ${describe(connection)}\nPinned:\n${pinned(connection)}\n${undo}`;
+	return `${verb} ${describe(connection)}\nPinned:\n${pinned(connection) || "  nothing yet"}${status}\n${undo}`;
 }

@@ -19,7 +19,14 @@ import type { CodePanelClient } from "./client";
 /** An older server ignores filters. Never offer its broader permission groups for a scoped answer. */
 export async function readInbox(
 	client: CodePanelClient,
-	filters: { cursor?: string; repo?: string; item?: string; search?: string },
+	filters: {
+		activity?: "recent";
+		stats?: "live";
+		cursor?: string;
+		repo?: string;
+		item?: string;
+		search?: string;
+	},
 ) {
 	const query = { ...filters, search: filters.search?.trim() || undefined };
 	const result = await client.request<Inbox>("GET", "/inbox", query);

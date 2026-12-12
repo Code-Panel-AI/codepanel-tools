@@ -45,6 +45,29 @@ function line(row: Row): string {
 	return `  ${row.key}: ${precision}, ${counts}; addressed by commit ${row.unverified.addressedByCommit} (unverified)`;
 }
 
+function formatDevex(q: Quality): string {
+	const d = q.devex;
+	const green = d.medianHoursToGreen === null ? "n/a" : `${d.medianHoursToGreen}h`;
+	const merge = d.medianHoursToMerge === null ? "n/a" : `${d.medianHoursToMerge}h`;
+	const deploy = d.medianHoursToDeploy === null ? "" : `, to deploy ${d.medianHoursToDeploy}h`;
+	const revertRate = d.revertsPer1000 === null ? "n/a" : `${d.revertsPer1000}/1k`;
+	const cap = d.truncated ? " (capped)" : "";
+	const tiers = d.humanTierShare;
+	const tierSummary =
+		tiers.evaluated > 0
+			? `, <=1 human ${tiers.oneHumanOrFewerPct ?? 0}% (0 human ${tiers.zeroHumanPct ?? 0}%)`
+			: "";
+	const nonZeroTiers = d.tierEscapes
+		.filter((t) => t.mergedPrs > 0)
+		.map(
+			(t) =>
+				`tier-${t.tier}: ${t.escapedPrs}/${t.mergedPrs}${t.escapeRatePer100 !== null ? ` (${t.escapeRatePer100}%)` : ""}`,
+		)
+		.join(", ");
+	const tierLine = tiers.evaluated > 0 && nonZeroTiers ? `\n  Tier escapes: ${nonZeroTiers}` : "";
+	return `DevEx (${d.pullRequests} merged PRs${cap}): rounds P95 ${d.roundsP95 ?? "n/a"}, to green ${green}, to merge ${merge}${deploy}, reverts ${d.reverts} (${revertRate}), outcomes ${d.outcomes.total}${tierSummary}${tierLine}`;
+}
+
 export function formatQuality(q: Quality): string {
 	const cut = q.truncated ? " (newest findings only: a read cap was hit)" : "";
 	return [
@@ -55,5 +78,6 @@ export function formatQuality(q: Quality): string {
 		"By role:",
 		...q.byRole.map(line),
 		...formatConvergence(q.convergence),
+		formatDevex(q),
 	].join("\n");
 }

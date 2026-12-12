@@ -48,6 +48,7 @@ export interface AdminQuality extends AdminReport {
 		pending: number;
 		waiting: number;
 		stuck: number;
+		exhausted?: number;
 	};
 	learnings: {
 		created: number;
@@ -57,5 +58,9 @@ export interface AdminQuality extends AdminReport {
 		turnedOff: number;
 		active: number;
 		total: number;
+		observing?: number;
+		observedHits?: number;
+		verifiedObservedHits?: number;
+		retired?: number;
 	};
 }

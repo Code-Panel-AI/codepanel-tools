@@ -20,6 +20,7 @@ export interface LiveSocketOptions {
 	onChanged: (topic: string) => void;
 	/** After the socket came back from a drop: refetch, since notices may be lost. */
 	onReconnect: () => void;
+	onDisconnect?: () => void;
 	/** Once, when the socket first opens: notices before it are not delivered. */
 	onFirstOpen?: () => void;
 	WebSocket?: typeof WebSocket;
@@ -65,18 +66,26 @@ export function openLiveSocket(options: LiveSocketOptions): LiveSocket {
 	let closed = false;
 
 	const connect = () => {
-		socket = new Socket(url);
-		socket.onopen = () => {
+		if (closed) return;
+		const current = new Socket(url);
+		socket = current;
+		current.onopen = () => {
+			if (closed) {
+				current.close();
+				return;
+			}
 			attempt = 0;
 			if (dropped) options.onReconnect();
 			else options.onFirstOpen?.();
 		};
-		socket.onmessage = (event) => {
+		current.onmessage = (event) => {
+			if (closed) return;
 			const topic = changedTopic(event.data);
 			if (topic !== null) options.onChanged(topic);
 		};
-		socket.onclose = () => {
+		current.onclose = () => {
 			if (closed) return;
+			options.onDisconnect?.();
 			dropped = true;
 			timer = schedule(connect, retryDelayMs(attempt++));
 		};

@@ -1,13 +1,11 @@
 /**
  * The review brief: what the author agent runs on its own model to review
- * its change before it pushes (convex/lib/reviewBrief.ts). Free, and it
+ * its change before it pushes (apps/api/src/domains/reviews/brief.ts). Free, and it
  * starts no review.
  */
 import { z } from "zod";
+import { MAX_BRIEF_PATHS } from "../../client/src/client";
 import { repo, tool } from "./define";
-
-/** Mirrors MAX_BRIEF_PATHS in convex/lib/reviewBrief.ts. */
-const MAX_BRIEF_PATHS = 200;
 
 export const LOCAL_REVIEW_TOOL = "submit_local_review";
 

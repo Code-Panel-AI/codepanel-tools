@@ -129,6 +129,18 @@ async function requestDeviceCode(options: LoginOptions): Promise<DeviceCode> {
 	};
 }
 
+/**
+ * The scopes a login asked for that the approval did not grant, in the order
+ * asked. The approval page starts at Read only, so an owner who approves
+ * without raising an area grants less than the tool needs; a caller that
+ * needs them compares here instead of discovering it on a later 403.
+ */
+export function scopesNotGranted(requested: string | undefined, granted: readonly string[]) {
+	const have = new Set(granted);
+	const asked = (requested ?? "").split(/[\s,]+/).filter(Boolean);
+	return [...new Set(asked)].filter((scope) => !have.has(scope));
+}
+
 /** Poll the token endpoint at the server's pace until it answers for good. */
 export async function login(options: LoginOptions): Promise<LoginResult> {
 	try {

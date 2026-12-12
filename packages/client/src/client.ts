@@ -3,44 +3,67 @@
  *
  * Response types come from ./apiTypes. See docs/api-and-agents.md.
  */
+import type { paths } from "./api/openapi.gen";
 import type {
 	ApiErrorCode,
 	AutoReload,
 	AutoReloadChange,
 	AutoReloadUpdate,
+	BillingState,
+	BreakGlassResult,
 	BudgetChange,
 	BudgetState,
+	CheckPolicyBaselinesResponse,
 	ConnectableRepo,
+	ConnectedRepo,
 	CreditsFirst,
-	CreditsFirstChange,
 	DismissDispute,
 	EscapeMarked,
 	Escapes,
 	FindingList,
+	IncidentTokenCreated,
+	IncidentTokenList,
 	KeyStatus,
 	Knowledge,
 	KnowledgeReplaced,
 	Learning,
 	LearningAdded,
+	LearningModeSet,
 	LearningRated,
 	LocalReviewStored,
+	MePlan,
 	Model,
+	Notifications,
+	OutcomeMarked,
+	OutcomeRecorded,
+	Outcomes,
 	Panel,
+	PolicyBacktestReport,
+	PolicyProposalsResponse,
+	PrPolicySummary,
 	Quality,
 	Question,
 	RatingResult,
 	ReopenResult,
 	Repo,
+	RepoPolicy,
+	ResolvePolicyProposalResponse,
 	ReviewBrief,
+	ReviewRequest,
 	ReviewSnapshot,
 	ReviewStatus,
 	RoleSummary,
-	SessionDetail,
-	SessionSummary,
+	RoundDetail,
+	RoundSummary,
+	SetUpReviews,
+	SetUpReviewsArgs,
 	TriggerResult,
 } from "./apiTypes";
 import { type ClientConfig, callerHeaders } from "./clientConfig";
 import { rateLimitedAfter, retryAfterHeader, retryRateLimited } from "./rateLimitRetry";
+
+type ReviewReadiness =
+	paths["/api/v1/repos/readiness"]["get"]["responses"][200]["content"]["application/json"];
 
 export type * from "./apiTypes";
 export {
@@ -51,8 +74,20 @@ export {
 } from "./clientConfig";
 
 import type { ReasoningEffort } from "./agentLiterals";
+import {
+	OUTCOME_KINDS,
+	OUTCOME_SOURCES,
+	type OutcomeKind,
+	type OutcomeSource,
+} from "./reviewLiterals";
 
-export type { ReasoningEffort };
+export {
+	OUTCOME_KINDS,
+	OUTCOME_SOURCES,
+	type OutcomeKind,
+	type OutcomeSource,
+	type ReasoningEffort,
+};
 
 /** How the task ended for an agent reporting a problem. Mirrors AGENT_FEEDBACK_OUTCOMES in convex/lib/siteFeedback.ts. */
 export const AGENT_FEEDBACK_OUTCOMES = ["gave_up", "worked_around", "succeeded"] as const;
@@ -69,6 +104,8 @@ export interface AgentFeedbackArgs {
 export interface AgentFeedbackReceived {
 	id: string;
 	received: true;
+	/** The support ticket it opened or joined: GET /api/v1/support/tickets/{id} shows any answer. */
+	ticketId: string;
 	note: string;
 }
 
@@ -99,6 +136,10 @@ export const REPO_SWITCHES = [
 	"REVIEW_CURRENT_PRACTICE",
 	"REVIEW_ORCHESTRATOR_CACHE",
 	"REVIEW_UNREVIEWED_FILES",
+	"REVIEW_SEAT_PROBLEMS",
+	"REVIEW_DELTA_FINDINGS",
+	"REVIEW_NO_REPOST_FIXED",
+	"REVIEW_AGREEMENT",
 ] as const;
 export type RepoSwitch = (typeof REPO_SWITCHES)[number];
 /** true or false sets a switch for the repository, null follows the deployment again. */
@@ -120,6 +161,7 @@ export type ReviewSwitchStates = Record<
 /** Which findings must be answered before the commit status passes. Mirrors GATE_LEVELS in convex/lib/gate.ts. */
 export const GATE_LEVELS = ["off", "critical", "warning_high", "warning", "all"] as const;
 export type GateLevel = (typeof GATE_LEVELS)[number];
+export { GATE_MODES, NO_VERDICT_POLICIES } from "./reviewLiterals";
 
 /** When findings are handed to a person. Mirrors ESCALATION_TRIGGERS in convex/lib/escalation.ts. */
 export const ESCALATION_TRIGGERS = [
@@ -168,6 +210,8 @@ export interface RoundsResult {
 	running: boolean;
 	/** The head that pushes skipped at the old limit will be reviewed, if it was not. */
 	reviewQueued: boolean;
+	/** The queued review's request (getReviewRequest); null when none was queued. */
+	requestId?: string | null;
 }
 
 /** POST /reviews/trigger. `traceparent` defaults to the client's own (ClientConfig). */
@@ -305,6 +349,15 @@ export interface RateLearningArgs {
 	agent?: string;
 }
 
+/** Sets or pins a learning's observe/enforce mode ("L3"). */
+export interface SetLearningModeArgs {
+	repo: string;
+	ref: string;
+	mode: "observe" | "enforce";
+	pin?: boolean;
+	reason?: string;
+}
+
 /** Mark an escape ("E3") as not an escape, or with `notEscape` false take the mark back. */
 export interface MarkEscapeArgs {
 	repo: string;
@@ -314,10 +367,42 @@ export interface MarkEscapeArgs {
 	agent?: string;
 }
 
+export interface ListOutcomesArgs {
+	repo: string;
+	days?: number;
+	kind?: OutcomeKind;
+	includeInvalid?: boolean;
+}
+
+export interface RecordOutcomeArgs {
+	repo: string;
+	kind: OutcomeKind;
+	title: string;
+	source?: OutcomeSource;
+	occurredAt?: number;
+	prNumber?: number;
+	commitSha?: string;
+	note?: string;
+	externalId?: string;
+	url?: string;
+	metadata?: Record<string, unknown>;
+	agent?: string;
+}
+
+export interface MarkOutcomeArgs {
+	repo: string;
+	ref: string;
+	invalid?: boolean;
+	note?: string;
+	agent?: string;
+}
+
 export interface Me {
 	githubUsername: string | null;
 	token: string;
 	scopes: string[];
+	/** Null for a token scoped to one repository. */
+	plan: MePlan | null;
 }
 
 export interface Ok {
@@ -388,7 +473,7 @@ function errorFrom(response: Response, body: unknown): CodePanelError {
 	});
 }
 
-/** Paths GET /review-brief reads (MAX_BRIEF_PATHS in convex/lib/reviewBrief.ts). */
+/** Paths GET /review-brief reads; the API (apps/api/src/domains/reviews/brief.ts) and MCP import this one. */
 export const MAX_BRIEF_PATHS = 200;
 
 /** Characters of encoded paths one GET carries, well inside common proxy URL limits. */
@@ -435,10 +520,6 @@ export class CodePanelClient {
 		this.fetchImpl = config.fetch ?? fetch;
 	}
 
-	get siteOrigin(): string {
-		return new URL(this.config.url).origin;
-	}
-
 	/** The same client with `signal` also cancelling its requests. */
 	withSignal(signal: AbortSignal): CodePanelClient {
 		return new CodePanelClient(
@@ -454,18 +535,22 @@ export class CodePanelClient {
 	 * repeat changes nothing the first did not, such as a run's absolute totals.
 	 */
 	request<T>(
-		method: "GET" | "POST",
+		method: "GET" | "POST" | "DELETE",
 		path: string,
 		input: Input = {},
 		options: { idempotent?: boolean } = {},
 	): Promise<T> {
 		const policy = this.config.rateLimitRetry;
 		const once = () => this.requestOnce<T>(method, path, input);
-		if (policy === false || (method === "POST" && options.idempotent !== true)) return once();
+		if (policy === false || (method !== "GET" && options.idempotent !== true)) return once();
 		return retryRateLimited(once, rateLimitedAfter, policy, this.signal);
 	}
 
-	private async requestOnce<T>(method: "GET" | "POST", path: string, input: Input): Promise<T> {
+	private async requestOnce<T>(
+		method: "GET" | "POST" | "DELETE",
+		path: string,
+		input: Input,
+	): Promise<T> {
 		const defined = Object.entries(input).filter(([, v]) => v !== undefined);
 		let url = `${this.base}${path}`;
 		const init: RequestInit = {
@@ -498,14 +583,13 @@ export class CodePanelClient {
 	me = () => this.request<Me>("GET", "/me");
 
 	listRepos = () => this.request<Repo[]>("GET", "/repos");
-	listConnectableRepos = () => this.request<ConnectableRepo[]>("GET", "/github/repos");
-	connectRepo = (repo: string) =>
-		this.request<{
-			repoId: string;
-			fullName: string;
-			webhookInstalled: boolean;
-			nextSteps: string[];
-		}>("POST", "/repos/connect", { repo });
+	listConnectableRepos = (filter: { query?: string; owner?: string; limit?: number } = {}) =>
+		this.request<ConnectableRepo[]>("GET", "/github/repos", filter);
+	connectRepo = (repo: string) => this.request<ConnectedRepo>("POST", "/repos/connect", { repo });
+	getReviewReadiness = (repo: string) =>
+		this.request<ReviewReadiness>("GET", "/repos/readiness", { repo });
+	setUpReviews = (args: SetUpReviewsArgs) =>
+		this.request<SetUpReviews>("POST", "/repos/setup", args);
 	disconnectRepo = (repo: string) => this.request<Ok>("POST", "/repos/disconnect", { repo });
 	updateRepoSettings = (args: {
 		repo: string;
@@ -518,11 +602,16 @@ export class CodePanelClient {
 		inlineSuggestions?: boolean;
 		panelId?: string | null;
 		gate?: GateLevel;
+		gateMode?: "enforce" | "advisory" | "external";
+		noVerdict?: "pass" | "hold";
 		agentFiles?: boolean;
 		reviewSwitches?: ReviewSwitchesUpdate;
 		escalation?: EscalationSetting | null;
 		crossFamilyReview?: CrossFamilySetting | null;
 		autoApproveOnPass?: boolean;
+		steward?: boolean;
+		pauseOnRedMain?: boolean;
+		descriptionRulesBlock?: boolean;
 		convergence?: Partial<
 			Record<
 				"settleAfterGreen" | "orchestratorAdvisory" | "disputeLearnings" | "doneWarnsPush",
@@ -530,15 +619,24 @@ export class CodePanelClient {
 			>
 		>;
 	}) => this.request<Ok & { reviewSwitches: ReviewSwitchStates }>("POST", "/repos/settings", args);
+	resumeDefaultBranch = (repo: string) =>
+		this.request<{ ok: true; resumedAt: number; resumedPrs: number }>(
+			"POST",
+			"/repos/default-branch/resume",
+			{ repo },
+		);
 	getRepoSwitches = (repo: string) =>
 		this.request<{ repo: string; reviewSwitches: ReviewSwitchStates }>("GET", "/repos/switches", {
 			repo,
 		});
 	getBudget = (repo?: string) => this.request<BudgetState>("GET", "/budget", { repo });
+	/** The plan (Free with no subscription or comp), this month's pull requests and what is for sale. */
+	billing = () => this.request<BillingState>("GET", "/billing");
 	setBudget = (args: {
 		monthlyUsd?: number | "default" | null;
 		repo?: string;
 		capUsd?: number | null;
+		agentCapUsd?: number | null;
 	}) => this.request<BudgetChange>("POST", "/budget", args);
 	getAutoReload = () => this.request<AutoReload>("GET", "/auto-reload");
 	setAutoReload = (args: AutoReloadUpdate) =>
@@ -546,7 +644,7 @@ export class CodePanelClient {
 	getCreditsFirst = () => this.request<CreditsFirst>("GET", "/credits-first");
 	/** null goes back to the default (on). */
 	setCreditsFirst = (enabled: boolean | null) =>
-		this.request<CreditsFirstChange>("POST", "/credits-first", { enabled });
+		this.request<CreditsFirst>("POST", "/credits-first", { enabled });
 
 	reviewerTools = (args: { repo?: string } = {}) =>
 		this.request<import("./apiTypes").ReviewerCapabilities>("GET", "/reviewer-tools", args);
@@ -582,6 +680,7 @@ export class CodePanelClient {
 		systemPrompt?: string;
 		pathScope?: { include: string[]; exclude: string[] } | null;
 		followTier?: "economy" | "balanced" | "frontier" | null;
+		fallbacks?: { provider: string; modelId: string; reasoningEffort?: ReasoningEffort }[] | null;
 	}) =>
 		this.request<Ok & { applied: true; member: Panel["reviewers"][number] }>(
 			"POST",
@@ -603,6 +702,7 @@ export class CodePanelClient {
 		this.request<Ok>("POST", "/panels/update", args);
 
 	keyStatus = () => this.request<KeyStatus[]>("GET", "/keys");
+	notifications = () => this.request<Notifications>("GET", "/notifications");
 
 	triggerReview = (args: TriggerArgs) =>
 		this.request<TriggerResult>("POST", "/reviews/trigger", {
@@ -615,14 +715,24 @@ export class CodePanelClient {
 		this.request<ReviewSnapshot>("GET", "/review", { repo, pr });
 	getReviewStatus = (repo: string, pr: number) =>
 		this.request<ReviewStatus>("GET", "/reviews/status", { repo, pr });
-	listSessions = (args: {
-		repo?: string;
-		status?: "active" | "completed" | "all";
-		limit?: number;
-	}) => this.request<SessionSummary[]>("GET", "/sessions", args);
-	getSession = (id: string) => this.request<SessionDetail>("GET", "/sessions/get", { id });
-	listFindings = (args: { repo: string; pr: number; includeResolved?: boolean }) =>
-		this.request<FindingList>("GET", "/findings", args);
+	listRounds = (args: { repo?: string; status?: "active" | "completed" | "all"; limit?: number }) =>
+		this.request<RoundSummary[]>("GET", "/rounds", args);
+	getRound = (id: string, opts: { outputs?: boolean } = {}) =>
+		this.request<RoundDetail>("GET", "/rounds/get", {
+			id,
+			...(opts.outputs ? { outputs: "true" } : {}),
+		});
+	getReviewRequest = (id: string) => this.request<ReviewRequest>("GET", `/review-requests/${id}`);
+	listReviewRequests = (repo: string, pr: number) =>
+		this.request<{ requests: ReviewRequest[] }>("GET", "/review-requests", { repo, pr });
+	listFindings = (args: {
+		repo: string;
+		pr: number;
+		includeResolved?: boolean;
+		detail?: boolean;
+		file?: string;
+		severity?: FindingList["findings"][number]["severity"];
+	}) => this.request<FindingList>("GET", "/findings", args);
 	/** With `agent` set it disputes the finding instead, and says where the dispute stands. */
 	dismissFinding = (args: DismissArgs) =>
 		this.request<DismissResult>("POST", "/findings/dismiss", { ...args });
@@ -640,22 +750,75 @@ export class CodePanelClient {
 		this.request<LearningAdded>("POST", "/learnings", { ...args });
 	rateLearning = (args: RateLearningArgs) =>
 		this.request<LearningRated>("POST", "/learnings/feedback", { ...args });
+	setLearningMode = (args: SetLearningModeArgs) =>
+		this.request<LearningModeSet>("POST", "/learnings/mode", { ...args });
 	/** None means every active learning; `paths.used` in the reply says which were read. */
-	getReviewBrief = (repo: string, paths?: ReadonlyArray<string>) =>
-		this.request<ReviewBrief>("GET", "/review-brief", {
+	getReviewBrief = (repo: string, paths?: ReadonlyArray<string>) => {
+		const sent = briefPathsParam(paths ?? []);
+		// The server names the skipped count in the brief, so no caller loses it silently.
+		return this.request<ReviewBrief>("GET", "/review-brief", {
 			repo,
-			paths: briefPathsParam(paths ?? []).param,
+			paths: sent.param,
+			skipped: sent.skipped > 0 ? sent.skipped : undefined,
 		});
+	};
 	getQuality = (repo: string, days?: number) =>
 		this.request<Quality>("GET", "/quality", { repo, days });
 	listEscapes = (repo: string, days?: number) =>
 		this.request<Escapes>("GET", "/escapes", { repo, days });
 	markEscape = (args: MarkEscapeArgs) =>
 		this.request<EscapeMarked>("POST", "/escapes/mark", { ...args });
+	listOutcomes = (args: ListOutcomesArgs) =>
+		this.request<Outcomes>("GET", "/outcomes", {
+			repo: args.repo,
+			days: args.days,
+			kind: args.kind,
+			includeInvalid: args.includeInvalid ? "true" : undefined,
+		});
+	recordOutcome = (args: RecordOutcomeArgs) =>
+		this.request<OutcomeRecorded>("POST", "/outcomes", { ...args });
+	markOutcome = (args: MarkOutcomeArgs) =>
+		this.request<OutcomeMarked>("POST", "/outcomes/mark", { ...args });
 	submitHandoff = (args: HandoffArgs) =>
 		this.request<HandoffResult>("POST", "/reviews/handoff", { ...args });
 	submitLocalReview = (args: LocalReviewArgs) =>
 		this.request<LocalReviewStored>("POST", "/reviews/local", { ...args });
 	sendAgentFeedback = (args: AgentFeedbackArgs) =>
 		this.request<AgentFeedbackReceived>("POST", "/agent-feedback", { ...args });
+	getPolicy = (repo: string, refresh?: boolean) =>
+		this.request<RepoPolicy>("GET", "/policy", { repo, ...(refresh ? { refresh: "true" } : {}) });
+	getPullPolicy = (repo: string, pr: number, refresh?: boolean) =>
+		this.request<PrPolicySummary>("GET", "/policy/pull", {
+			repo,
+			pr,
+			...(refresh ? { refresh: "true" } : {}),
+		});
+	backtestPolicy = (args: {
+		repo: string;
+		policyYaml?: string;
+		systemMd?: string;
+		days?: number;
+	}) => this.request<PolicyBacktestReport>("POST", "/policy/backtest", args);
+	declareBreakGlass = (args: { repo: string; pr: number; incidentId: string; reason?: string }) =>
+		this.request<BreakGlassResult>("POST", "/policy/break-glass", args);
+	listIncidentTokens = (repo: string) =>
+		this.request<IncidentTokenList>("GET", "/policy/incident-tokens", { repo });
+	createIncidentToken = (args: { repo: string; name: string; serviceName?: string }) =>
+		this.request<IncidentTokenCreated>("POST", "/policy/incident-tokens", args);
+	revokeIncidentToken = (args: { repo: string; tokenId: string }) =>
+		this.request<{ ok: true }>("DELETE", "/policy/incident-tokens", args);
+	listPolicyProposals = (repo: string, status?: "open" | "all") =>
+		this.request<PolicyProposalsResponse>("GET", "/policy/proposals", {
+			repo,
+			...(status ? { status } : {}),
+		});
+	checkPolicyBaselines = (repo: string) =>
+		this.request<CheckPolicyBaselinesResponse>("POST", "/policy/proposals/check", { repo });
+	resolvePolicyProposal = (args: {
+		repo: string;
+		proposalId: string;
+		status: "open" | "accepted" | "dismissed";
+		note?: string;
+		agent?: string;
+	}) => this.request<ResolvePolicyProposalResponse>("POST", "/policy/proposals/resolve", args);
 }

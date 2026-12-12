@@ -1,6 +1,6 @@
 /**
  * Tools that wait for a review, so an agent makes one call instead of
- * polling list_sessions and get_review.
+ * polling list_rounds and get_review.
  */
 import { z } from "zod";
 import { askAndWait, DEFAULT_ASK_TIMEOUT_MS } from "../../client/src/ask";
@@ -8,14 +8,22 @@ import { CodePanelError, type ReviewSnapshot } from "../../client/src/client";
 import { steerFromReview, steerFromWait } from "../../client/src/steer";
 import { DEFAULT_WAIT_TIMEOUT_MS, type WaitOptions, waitForReview } from "../../client/src/wait";
 import { waitForDisputes } from "../../client/src/waitDisputes";
-import { LONG_TOOL_WAIT_CAP_MS, TOOL_WAIT_CAP_MS } from "../../client/src/waitMessages";
+import {
+	CONNECTOR_WAIT_CAP_MS,
+	LONG_TOOL_WAIT_CAP_MS,
+	TOOL_WAIT_CAP_MS,
+} from "../../client/src/waitMessages";
+import { waitForRequest } from "../../client/src/waitRequest";
 import { pr, repo, type ToolContext, tool } from "./define";
-import { compactWaitResult, DETAIL_DESCRIPTION } from "./reviewView";
+import { compactReview, compactWaitResult, DETAIL_DESCRIPTION } from "./reviewView";
 
 const MS = 1000;
 const MAX_TIMEOUT_SECONDS = 600;
 const CAP_SECONDS = TOOL_WAIT_CAP_MS / MS;
 const LONG_CAP_MINUTES = LONG_TOOL_WAIT_CAP_MS / (60 * MS);
+const CONNECTOR_CAP_SECONDS = CONNECTOR_WAIT_CAP_MS / MS;
+/** How long one call blocks, by client, as every waiting tool says it. */
+export const CALL_LIMIT = `${LONG_CAP_MINUTES} minutes in Claude Code, ${CONNECTOR_CAP_SECONDS} seconds through a Claude connector, ${CAP_SECONDS} seconds in other clients`;
 
 export const timeoutSeconds = z
 	.number()
@@ -24,7 +32,7 @@ export const timeoutSeconds = z
 	.max(MAX_TIMEOUT_SECONDS)
 	.optional()
 	.describe(
-		`Seconds to wait (max ${MAX_TIMEOUT_SECONDS}). One call returns within about ${CAP_SECONDS} seconds whatever you pass (up to ${LONG_CAP_MINUTES} minutes in Claude Code), before the usual 60-second client limit; on status timeout the review is still running and wait_for_review resumes the wait. Pass less only if your client cancels tool calls sooner.`,
+		`Seconds to wait (max ${MAX_TIMEOUT_SECONDS}). One call also ends at your client's limit: ${CALL_LIMIT}. On status timeout the review is still running and calling again resumes the wait. Pass less only if your client cancels tool calls sooner.`,
 	);
 
 /** The timeout a call asked for, or the default, held to what its host allows. */
@@ -46,6 +54,38 @@ export function waitOptions(context: ToolContext | undefined, seconds?: number):
 		timeoutMs: boundedTimeout(context, seconds, DEFAULT_WAIT_TIMEOUT_MS),
 		onPoll: (status) => context?.progress?.(status.activity ?? status.status ?? "waiting"),
 	};
+}
+
+/** `wait_for_review` with a request id: that request's end, with the review compacted unless `detail`. */
+async function waitOnRequest(
+	c: Parameters<typeof waitForRequest>[0],
+	a: {
+		repo: string;
+		pr: number;
+		requestId?: string;
+		headSha?: string;
+		disputes?: boolean;
+		detail?: boolean;
+	},
+	options: WaitOptions,
+): Promise<unknown> {
+	if (a.disputes || a.headSha !== undefined) {
+		throw new CodePanelError(
+			400,
+			"requestId waits for that request: leave out headSha and disputes",
+			{ code: "invalid_input" },
+		);
+	}
+	const check = (request: { repo: string; pr: number }) => {
+		if (request.pr === a.pr && request.repo.toLowerCase() === a.repo.toLowerCase()) return;
+		const message = `That request is for ${request.repo}#${request.pr}, not ${a.repo}#${a.pr}`;
+		throw new CodePanelError(400, message, { code: "invalid_input" });
+	};
+	const result = await waitForRequest(c, a.requestId ?? "", { ...options, check });
+	if (result.status !== "finished" || !result.review) return result;
+	const target = { repo: a.repo, pr: a.pr };
+	const review = a.detail ? result.review : compactReview(result.review);
+	return { ...result, review, steer: steerFromReview(result.review, target, "mcp") };
 }
 
 export const ASK_TOOL = "ask_reviewer";
@@ -81,7 +121,7 @@ export const WAIT_TOOLS = [
 				.max(MAX_TIMEOUT_SECONDS)
 				.optional()
 				.describe(
-					`Give up waiting after this many seconds (default ${DEFAULT_ASK_TIMEOUT_MS / MS}). Each call ends within about ${CAP_SECONDS} seconds; a pending answer comes back with a questionId to keep waiting with.`,
+					`Give up waiting after this many seconds (default ${DEFAULT_ASK_TIMEOUT_MS / MS}). One call ends within ${CALL_LIMIT}; a pending answer comes back with a questionId to keep waiting with.`,
 				),
 		},
 		writes: true,
@@ -99,7 +139,7 @@ export const WAIT_TOOLS = [
 	tool({
 		name: "wait_for_review",
 		title: "Wait for review",
-		description: `Wait until the pull request's review round and any pending disputes reach a verdict, then return the review with \`steer\`, CodePanel's suggested next step. Pass \`headSha\` after pushing so an earlier commit's review does not count. One call blocks up to about ${CAP_SECONDS} seconds (${LONG_CAP_MINUTES} minutes in Claude Code); \`status: timeout\` means the round is still running, and calling it again resumes the wait.`,
+		description: `Wait until the pull request's review round and any pending disputes reach a verdict, then return the review with \`steer\`, CodePanel's suggested next step. Pass \`headSha\` after pushing so an earlier commit's review does not count. One call blocks until then, up to ${CALL_LIMIT}; \`status: timeout\` means the round is still running, and calling it again resumes the wait. With \`requestId\` (from trigger_review or set_review_rounds) it waits for that request to end, and returns its state, reason and nextActionCode, with the review when there is one to read.`,
 		input: {
 			repo,
 			pr,
@@ -111,6 +151,10 @@ export const WAIT_TOOLS = [
 				.describe(
 					"After pushing, the commit to wait for (git rev-parse HEAD). Without it, the latest finished review counts.",
 				),
+			requestId: z
+				.uuid()
+				.optional()
+				.describe("Wait for this request of the pull request instead of for a commit's review."),
 			disputes: z
 				.boolean()
 				.optional()
@@ -123,6 +167,7 @@ export const WAIT_TOOLS = [
 		run: async (c, a, context) => {
 			const target = { repo: a.repo, pr: a.pr };
 			const options = waitOptions(context, a.timeoutSeconds);
+			if (a.requestId !== undefined) return waitOnRequest(c, a, options);
 			if (a.disputes && a.headSha !== undefined) {
 				throw new CodePanelError(
 					400,

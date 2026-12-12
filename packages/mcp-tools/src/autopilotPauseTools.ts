@@ -90,7 +90,7 @@ export const AUTOPILOT_PAUSE_TOOLS = [
 		name: "set_agent_day_cap",
 		title: "Set agent day cap",
 		description:
-			"Use it to raise or lower what the account's agents may spend in a UTC day, or on one ticket, only when the owner asked for that amount. usd: dollars a day, more than 0 and at most maxUsd, or null for the default; ticketUsd: dollars per ticket (a task's ticket, over all its runs), or null for none; pass one or both. Applies to the next model call; spend already made stays. Needs the budget:write scope, which no other scope implies. Returns { before, after }, each as get_agent_day_cap.",
+			"Use it to raise or lower what the account's agents may spend in a UTC day, or on one ticket, only when the owner asked for that amount. usd: dollars a day, more than 0 and at most maxUsd, or null for the default; ticketUsd: dollars per ticket (a task's ticket, over all its runs), or null for none; pass one or both. Applies to the next model call; spend already made stays. Needs the budget:write scope, which no other scope implies. Returns { before, after }, each as the day_cap setting reads.",
 		input: {
 			usd: z
 				.number()
@@ -138,11 +138,21 @@ export const AUTOPILOT_PAUSE_TOOLS = [
 		name: "set_account_mode",
 		title: "Set account permission mode",
 		description:
-			"Use it to set the account's permission mode (ask, auto, autopilot, or full_access), only when the owner explicitly asks for it. Needs the owner-confirmed agents:write scope. Returns { before, after }, each as get_account_mode.",
+			"Use it to set the account's permission mode (ask, auto, autopilot, or full_access), only when the owner explicitly asks for it. New runs start in it, and cloud runs in progress take it at once; each run is narrowed by its coding agent's mode ceiling. Needs the owner-confirmed agents:write scope. Returns { before, after }, each as the account_mode setting reads, and runs: each cloud run in progress it was sent to ({ runId, mode, status }: status applied when its loop took it, refused when its loop is not running, unknown when it did not answer; set the mode again to retry).",
 		input: {
 			mode: z.enum(RUN_MODES).describe("Permission mode: ask, auto, autopilot, or full_access"),
 		},
-		output: { before: accountModeView, after: accountModeView },
+		output: {
+			before: accountModeView,
+			after: accountModeView,
+			runs: z.array(
+				z.object({
+					runId: z.string(),
+					mode: z.enum(RUN_MODES),
+					status: z.enum(["applied", "refused", "unknown"]),
+				}),
+			),
+		},
 		writes: true,
 		idempotent: true,
 		recover: PAUSE_RECOVERY,

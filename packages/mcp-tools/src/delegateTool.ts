@@ -6,13 +6,14 @@
  * submit_handoff, which is a pull request author's notes to its reviewers.
  */
 
-import { followTask, taskUrl } from "./followTask";
 import { z } from "zod";
 import { DEFAULT_HANDOFFS, MAX_HANDOFFS } from "../../client/src/agentLiterals";
 import type { TaskCreated } from "../../client/src/apiTypes";
 import { START_TASK_RECOVERY, TASK_LIST_RECOVERY } from "./agentAppRecovery";
 import { TASK_STARTED_OUTPUT } from "./autopilotRunSchemas";
 import { repo, tool } from "./define";
+import { followTask, taskUrl } from "./followTask";
+import { machineArg } from "./machineTools";
 
 export const DELEGATE_TASK_TOOL = "delegate_task";
 export const LIST_HANDOFFS_TOOL = "list_handoffs";
@@ -44,10 +45,14 @@ export const DELEGATE_TOOLS = [
 		name: DELEGATE_TASK_TOOL,
 		title: "Delegate task",
 		description:
-			"Use it for follow-up work your session will not do itself (a test to add, a fix outside the change at hand): a CodePanel cloud agent does it and opens a pull request that CodePanel reviews and lands. Brief it as a colleague with no access to this conversation: prompt, context (what you found), files, constraints, doneWhen (the check that proves it). tier economy (default) prefers a cheap open-weight coding model (GLM-5.3 Flash), balanced DeepSeek V4 Pro, frontier the strongest reachable; or name model (provider/modelId). Push your branch and pass baseBranch; pass handoff { from, session (a key such as your git branch), prNumber (your pull request: the report is posted there too) }. A run that fails on its tier climbs one tier on its own, once (report.escalation says so; handoff.escalate false turns it off). list_handoffs with that session, or get_task's task.report, is the result (state, summary, prNumber, nextAction). Needs tasks:write. Undo with cancel_task.",
+			"Use it for follow-up work your session will not do itself (a test to add, a fix outside the change at hand): a CodePanel cloud agent does it and opens a pull request that CodePanel reviews and lands. Brief it as a colleague with no access to this conversation: prompt, context (what you found), files, constraints, doneWhen (the check that proves it). tier economy (default) prefers a cheap open-weight coding model (GLM-5.3 Flash), balanced DeepSeek V4 Pro, frontier the strongest reachable; or name model (provider/modelId). Push your branch and pass baseBranch; pass handoff { from, session (a key such as your git branch), prNumber (your pull request: the report is posted there too) }. A run that fails on its tier climbs one tier on its own, once (report.escalation says so; handoff.escalate false turns it off). In a client that takes MCP tasks (Claude Code), the call runs in the background and its answer is the run's report, delivered to this session when the run ends; in any other client, call wait as nextAction says, to hear the report in this conversation; a session that comes back later reads it with list_handoffs or get_task's task.report (state, summary, prNumber, nextAction). Needs tasks:write. Undo with cancel_task.",
 		input: {
 			repo,
-			idempotencyKey: z.string().min(1).max(128).optional().describe("Use a fresh UUID per launch and reuse it unchanged on transport retries."),
+			idempotencyKey: z
+				.string()
+				.max(128)
+				.optional()
+				.describe("Use a fresh UUID per launch and reuse it unchanged on transport retries."),
 			title: z.string().describe("One line naming the work"),
 			prompt: z.string().describe("What the agent should do"),
 			context: z
@@ -110,6 +115,7 @@ export const DELEGATE_TOOLS = [
 				.boolean()
 				.optional()
 				.describe("Land its pull request once the gate passes (default true)"),
+			machine: machineArg.optional(),
 		},
 		output: TASK_STARTED_OUTPUT,
 		writes: true,
@@ -123,7 +129,7 @@ export const DELEGATE_TOOLS = [
 				handoff: a.handoff ?? { from: "mcp" },
 			};
 			const created = await c.request<TaskCreated>("POST", "/tasks", body);
-			return { ...created, runnerWoken: false, ...followTask(created.task.id, c.siteOrigin) };
+			return { ...created, runnerWoken: false, ...followTask(created.task.id) };
 		},
 	}),
 	tool({
@@ -149,8 +155,15 @@ export const DELEGATE_TOOLS = [
 		writes: false,
 		recover: TASK_LIST_RECOVERY,
 		run: async (c, a) => {
-			const result = await c.request<{ handoffs: z.infer<typeof handoffItem>[] }>("GET", "/tasks/handoffs", a);
-			return { ...result, handoffs: result.handoffs.map((item) => ({ ...item, taskUrl: taskUrl(item.id, c.siteOrigin) })) };
+			const result = await c.request<{ handoffs: z.infer<typeof handoffItem>[] }>(
+				"GET",
+				"/tasks/handoffs",
+				a,
+			);
+			return {
+				...result,
+				handoffs: result.handoffs.map((item) => ({ ...item, taskUrl: taskUrl(item.id) })),
+			};
 		},
 	}),
 ];

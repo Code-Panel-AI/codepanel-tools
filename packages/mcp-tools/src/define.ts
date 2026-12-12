@@ -158,6 +158,8 @@ export interface ToolDef {
 	recover?: Recovery;
 	/** Whether the same call again changes nothing more; writes only (shared.ts). */
 	idempotent?: boolean;
+	/** Set on an old name kept for one release: callable, and left off the hosted listing. */
+	replacedBy?: string;
 	run: (
 		client: CodePanelClient,
 		args: Record<string, unknown>,

@@ -3,6 +3,7 @@ import type {
 	CodePanelClient,
 	Learning,
 	LearningAdded,
+	LearningModeSet,
 	LearningRated,
 } from "@codepanel/client/client";
 import type { LearningCommand } from "./learningArgs";
@@ -12,7 +13,9 @@ export function executeLearning(
 	client: CodePanelClient,
 ): Promise<unknown> {
 	const agent =
-		command.kind === "learnings" ? undefined : (command.agent ?? process.env.CODEPANEL_AGENT);
+		command.kind === "learning" || command.kind === "learn"
+			? (command.agent ?? process.env.CODEPANEL_AGENT)
+			: undefined;
 	switch (command.kind) {
 		case "learnings":
 			return client.listLearnings(command.repo);
@@ -24,20 +27,27 @@ export function executeLearning(
 			const { kind: _, ...args } = command;
 			return client.rateLearning({ ...args, agent });
 		}
+		case "learningMode": {
+			const { kind: _, ...args } = command;
+			return client.setLearningMode(args);
+		}
 	}
 }
 
 function state(l: Learning): string {
 	const s = l.state;
+	const mode = l.mode === "observe" ? (l.modePinned ? "observe (pinned)" : "observe") : "enforce";
 	switch (s.status) {
 		case "active":
-			return `active (by ${s.by})`;
+			return `${mode} · active (by ${s.by})`;
 		case "candidate":
-			return `candidate, needs ${s.needs}`;
+			return `${mode} · candidate, needs ${s.needs}`;
 		case "off":
 			return `off (by ${s.by}${s.reason ? `, ${s.reason}` : ""})`;
 		case "expired":
 			return "expired (rate it up to re-confirm)";
+		case "retired":
+			return `retired (${s.reason}; rate it up to restore)`;
 	}
 }
 
@@ -47,11 +57,19 @@ function drafted(l: Learning): string {
 	return `\n    drafted from ${l.drafted.evidence.map((e) => e.label).join(", ")}`;
 }
 
-/** How often it decided a review (REVIEW_LEARNING_ATTRIBUTION), so a wrong one can be found and turned off. */
+/** How often it decided a review (REVIEW_LEARNING_ATTRIBUTION) or logged in observe mode. */
 function hits(l: Learning): string {
-	if (!l.hits) return "";
-	const last = l.hits.lastPrNumber === undefined ? "" : `, last on PR #${l.hits.lastPrNumber}`;
-	return `\n    ${l.hits.count} finding(s) dropped or demoted${last}`;
+	const lines: string[] = [];
+	if (l.observed && l.observed.hits > 0) {
+		lines.push(
+			`\n    observed ${l.observed.hits} hit(s), verified on ${l.observed.verifiedPrs} of 2 PRs`,
+		);
+	}
+	if (l.hits) {
+		const last = l.hits.lastPrNumber === undefined ? "" : `, last on PR #${l.hits.lastPrNumber}`;
+		lines.push(`\n    ${l.hits.count} finding(s) dropped or demoted${last}`);
+	}
+	return lines.join("");
 }
 
 function formatList(learnings: Learning[]): string {
@@ -74,6 +92,10 @@ export function formatLearning(command: LearningCommand, result: unknown): strin
 		case "learning": {
 			const r = result as LearningRated;
 			return `Rated ${r.target} ${command.rating} (${r.outcome === "created" ? "new" : "replaced your earlier rating"}).`;
+		}
+		case "learningMode": {
+			const r = result as LearningModeSet;
+			return `${r.ref} set to ${r.mode}${r.modePinned ? " (pinned)" : ""}. ${r.modeReason}`;
 		}
 	}
 }

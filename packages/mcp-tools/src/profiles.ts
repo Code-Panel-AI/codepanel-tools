@@ -13,22 +13,26 @@ import { ALL_TOOLS } from "./tools";
 export const MCP_PROFILES = ["review", "setup", "hosted", "all"] as const;
 export type McpProfile = (typeof MCP_PROFILES)[number];
 
+/** Claude Code's per-tool mark to load a tool up front rather than defer it. */
+export const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
+
 export const MCP_PROFILE_ENV = "CODEPANEL_MCP_PROFILE";
 
 /** The focused PR review loop: read, wait, rate/dispute, ask, handoff, local brief, presence, feedback. */
 export const REVIEW_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"get_review",
-	"wait_for_review",
-	"list_findings",
+	"list_reviews",
+	"wait",
 	"rate_finding",
-	"dismiss_finding",
 	"reopen_finding",
 	"ask_reviewer",
 	"trigger_review",
 	"set_review_rounds",
+	"get_review_request",
 	"submit_handoff",
 	"get_review_brief",
 	"submit_local_review",
+	"list_projects",
 	"list_peers",
 	"send_feedback_to_codepanel",
 ]);
@@ -40,8 +44,11 @@ export const SETUP_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"list_repos",
 	"list_connectable_repos",
 	"connect_repo",
+	"get_review_readiness",
+	"set_up_reviews",
 	"disconnect_repo",
 	"update_repo_settings",
+	"resume_default_branch",
 	"get_review_switches",
 	"get_panel",
 	"list_models",
@@ -51,13 +58,25 @@ export const SETUP_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"update_panel_member",
 	"set_orchestrator",
 	"update_panel",
+	"get_panel_recommendation",
+	"apply_panel",
+	"restore_panel",
 	"get_key_status",
+	"get_notifications",
 	"get_knowledge",
 	"replace_knowledge",
 	"list_learnings",
 	"add_learning",
 	"rate_learning",
+	"get_policy",
+	"backtest_policy",
+	"declare_break_glass",
+	"list_policy_proposals",
+	"check_policy_baselines",
+	"resolve_policy_proposal",
 	"get_quality",
+	"settings",
+	"update_settings",
 ]);
 
 export function parseMcpProfile(raw: string | undefined): McpProfile | undefined {

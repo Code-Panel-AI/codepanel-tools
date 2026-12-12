@@ -6,7 +6,7 @@
  * the secret, as the desktop app does; nothing here is sent anywhere else.
  *
  * A machine can run several runners (one per runner directory, a second
- * on another port for a dev:local check), so each one also writes an entry
+ * on another port for a `bun run dev` check), so each one also writes an entry
  * in a small registry under ~/.codepanel/runners naming its directory and
  * pid, and removes it when it stops (apps/runner/host.ts). A wake goes to
  * every live one: the default directory, `$CODEPANEL_RUNNER_DIR`, and each

@@ -174,8 +174,15 @@ export function formatAutopilot(command: AutopilotCommand, result: unknown): str
 			return `Account permission mode: ${state.mode}${src}.`;
 		}
 		case "autopilot.mode.set": {
-			const { before, after } = result as AccountModeChange;
-			return `Account permission mode: ${before.mode} -> ${after.mode}.`;
+			const { before, after, runs } = result as AccountModeChange;
+			const line = `Account permission mode: ${before.mode} -> ${after.mode}.`;
+			const said = {
+				applied: "now runs in it",
+				refused: "did not take it (not running, or it took a newer change)",
+				unknown: "did not answer, so it may not have taken it; set the mode again to retry",
+			} as const;
+			const taken = runs.map((r) => `Run ${r.runId} (${r.mode}) ${said[r.status]}.`);
+			return [line, ...taken].join("\n");
 		}
 		case "autopilot.dayCap":
 			return dayCapLine(result as AgentDayCap);

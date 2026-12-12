@@ -52,7 +52,7 @@ export function describePendingDisputes(d: DisputeState): string {
 		? ` They count as answers by ${utc(d.countsAt)} whatever the outcome.`
 		: "";
 	const plural = d.pending === 1 ? "dispute is" : "disputes are";
-	return `${d.pending} ${plural} still pending.${asked}${counts} Call wait_for_review with disputes: true again; do not dispute again or push to hurry them.`;
+	return `${d.pending} ${plural} still pending.${asked}${counts} Call wait again; do not dispute again or push to hurry them.`;
 }
 
 export async function waitForDisputes(
@@ -104,7 +104,7 @@ export async function waitForDisputes(
 		if (remaining <= 0) {
 			const message = seen
 				? describePendingDisputes(disputes)
-				: "CodePanel could not be reached, so whether disputes are still pending is unknown. Call wait_for_review with disputes: true again.";
+				: "CodePanel could not be reached, so whether disputes are still pending is unknown. Call wait again.";
 			return { status: "timeout", waitedMs: now() - started, disputes, message };
 		}
 		await sleep(Math.min(delay, remaining), options.signal);

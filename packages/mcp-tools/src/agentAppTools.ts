@@ -8,9 +8,9 @@
  * large record, is compact unless `detail` is set and paged with a cursor.
  * agentAppTools.test.ts fails a tool added here without them.
  */
-import { WAIT_TASK_TOOLS } from "./waitTaskTool";
 import { AUTOPILOT_AGENT_TOOLS } from "./autopilotAgentTools";
 import { AUTOPILOT_CONNECTION_TOOLS } from "./autopilotConnectionTools";
+import { AUTOPILOT_CONNECTOR_TOOLS } from "./autopilotConnectorTools";
 import { AUTOPILOT_DEFAULTS_TOOLS } from "./autopilotDefaultsTools";
 import { AUTOPILOT_PAUSE_TOOLS } from "./autopilotPauseTools";
 import { AUTOPILOT_RECORD_TOOLS } from "./autopilotRecordTools";
@@ -21,26 +21,33 @@ import { AUTOPILOT_TEAM_TOOLS } from "./autopilotTeamTools";
 import { CLOUD_SWARM_TOOLS } from "./cloudSwarmTools";
 import type { ToolDef } from "./define";
 import { DELEGATE_TOOLS } from "./delegateTool";
+import { DEVICE_TOOLS } from "./deviceTools";
 import { ENVIRONMENT_TOOLS } from "./environmentTools";
 import { FLEET_TOOLS } from "./fleetTools";
-import { TICKET_TOOLS } from "./ticketTools";
 import { INBOX_TOOLS } from "./inboxTools";
 import { LOCAL_MODEL_TOOLS } from "./localModelTools";
+import { MACHINE_TOOLS } from "./machineTools";
 import { MODEL_GATEWAY_TOOLS } from "./modelGatewayTools";
 import { PERMISSION_RULE_TOOLS } from "./permissionRuleTools";
 import { ROUTE_PREVIEW_TOOLS } from "./routePreviewTool";
 import { RUNNER_TOOLS } from "./runnerTools";
+import { SESSION_TOOLS } from "./sessionTools";
 import { SETUP_TOOLS } from "./setupTools";
+import { TICKET_TOOLS } from "./ticketTools";
+import { WAIT_TASK_TOOLS } from "./waitTaskTool";
+import { WORKLOAD_IDENTITY_TOOLS } from "./workloadIdentityTools";
 
 export const AGENT_APP_TOOLS: ToolDef[] = [
 	...AUTOPILOT_AGENT_TOOLS,
 	...AUTOPILOT_TEAM_TOOLS,
 	...AUTOPILOT_CONNECTION_TOOLS,
+	...AUTOPILOT_CONNECTOR_TOOLS,
 	...AUTOPILOT_RECORD_TOOLS,
+	...SESSION_TOOLS,
 	...AUTOPILOT_TASK_TOOLS,
-	...WAIT_TASK_TOOLS,
 	...CLOUD_SWARM_TOOLS,
 	...AUTOPILOT_RUN_TOOLS,
+	...WAIT_TASK_TOOLS,
 	...DELEGATE_TOOLS,
 	...INBOX_TOOLS,
 	...TICKET_TOOLS,
@@ -50,10 +57,13 @@ export const AGENT_APP_TOOLS: ToolDef[] = [
 	...AUTOPILOT_DEFAULTS_TOOLS,
 	...AUTOPILOT_RULE_TOOLS,
 	...ENVIRONMENT_TOOLS,
+	...MACHINE_TOOLS,
 	...MODEL_GATEWAY_TOOLS,
 	...SETUP_TOOLS,
 	...LOCAL_MODEL_TOOLS,
 	...RUNNER_TOOLS,
+	...DEVICE_TOOLS,
+	...WORKLOAD_IDENTITY_TOOLS,
 	...ROUTE_PREVIEW_TOOLS,
 ];
 
@@ -77,13 +87,14 @@ export const AGENT_APP_DETAIL_READS = [...AGENT_APP_LISTS, "get_task", "get_run"
  */
 export const DEFAULT_RESPONSE_BYTES: Record<string, number> = {
 	list_tasks: 1_100,
-	get_task: 500,
+	// The report's summary is the run's last message, the answer a returning session reads.
+	get_task: 1_500,
 	get_run: 1_000,
 	wait_for_run: 1_100,
 	get_run_diff: 300,
 	list_coding_agents: 550,
 	list_teams: 600,
-	list_connections: 800,
+	list_connections: 1_200,
 	get_agent_records: 1_050,
 	get_inbox: 700,
 	list_swarms: 1500,

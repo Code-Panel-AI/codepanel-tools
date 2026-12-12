@@ -39,6 +39,13 @@ export function classify(
 	return matches ? "finished" : "other";
 }
 
+/** Whether CodePanel holds a review of the waited-for commit that has not started. */
+export function queuedFor(status: ReviewStatus, headSha: string | undefined): boolean {
+	const queued = status.queued;
+	if (!queued) return false;
+	return headSha === undefined || shaMatches(queued.headSha, headSha);
+}
+
 /**
  * A failed round never moves lastReviewedSha, so it is matched on the head
  * its session fetched. One that failed before reading the PR, or predates

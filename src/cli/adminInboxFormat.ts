@@ -14,7 +14,8 @@ const LISTED = 20;
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
 const LINE_BREAK = /\r?\n/;
 const clean = (text: string) => text.replace(CONTROL, "\ufffd");
-const oneLine = (text: string) => clean(text.replace(/\r?\n/g, " "));
+/** One line of text from a visitor or an agent, safe to print. */
+export const oneLine = (text: string) => clean(text.replace(/\r?\n/g, " "));
 
 const when = (ms: number) => new Date(ms).toISOString().slice(0, DATE_TIME_CHARS).replace("T", " ");
 type Row = AdminInbox["rows"][number];

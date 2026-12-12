@@ -27,7 +27,15 @@ import { UsageError } from "./usageError";
 type Target = { runId: string; interruptId: string };
 
 export type InboxCommand =
-	| { kind: "inbox"; cursor?: string; repo?: string; search?: string; item?: string }
+	| {
+			kind: "inbox";
+			activity?: "recent";
+			stats?: "live";
+			cursor?: string;
+			repo?: string;
+			search?: string;
+			item?: string;
+	  }
 	| { kind: "inbox.tickets"; filters: Record<string, string> }
 	| { kind: "inbox.wait"; known: string[]; timeoutSeconds: number }
 	| { kind: "inbox.answer"; answer: "allow" | "deny"; targets: Target[]; agent?: string }
@@ -91,6 +99,8 @@ export function parseInbox(positionals: string[], r: FlagReader): InboxCommand {
 					repo: r.flag("repo"),
 					search: r.flag("search"),
 					item: r.flag("item"),
+					activity: r.bool("activity") ? "recent" : undefined,
+					stats: r.bool("live-stats") ? "live" : undefined,
 				};
 	if (verb === "answer") {
 		if (first !== "allow" && first !== "deny") throw new UsageError("expected allow or deny");
@@ -124,6 +134,8 @@ export async function executeInbox(
 				repo: command.repo,
 				search: command.search,
 				item: command.item,
+				activity: command.activity,
+				stats: command.stats,
 			});
 		case "inbox.wait":
 			return waitForInbox(client, { known: command.known, timeoutMs: command.timeoutSeconds * MS });
@@ -147,7 +159,7 @@ export async function executeInbox(
 
 type Item = Inbox["items"][number];
 
-function itemLines(item: Item, includeId = true): string[] {
+function itemLines(item: Item): string[] {
 	const targets = item.targets.map((t) =>
 		t.interruptId ? `${t.runId}:${t.interruptId}` : t.runId,
 	);
@@ -158,7 +170,7 @@ function itemLines(item: Item, includeId = true): string[] {
 				? `  artifact ${item.subject.artifactId}${item.subject.repo ? ` (${item.subject.repo})` : ""}`
 				: `  targets `;
 	return [
-		`${item.kind} (blocks ${item.blocks}): ${item.summary}${includeId ? ` [${item.id}]` : ""}`,
+		`${item.kind} (blocks ${item.blocks}): ${item.summary} [${item.id}]`,
 		...(item.deadlineAt
 			? [
 					`  ${item.blocks > 1 ? "first deadline" : "deadline"} ${new Date(item.deadlineAt).toISOString()}`,
@@ -170,8 +182,9 @@ function itemLines(item: Item, includeId = true): string[] {
 }
 
 function statsLine({ stats }: Inbox): string {
-	const merge =
-		stats.mergeRate === null
+	const merge = stats.mergeSkipped
+		? "merge history skipped"
+		: stats.mergeRate === null
 			? "no merges yet"
 			: `${Math.round(stats.mergeRate * 100)}% merged of ${stats.mergeSample}`;
 	const partial = stats.counted ? "" : " (still counting)";
@@ -184,7 +197,7 @@ function waitLines(w: WaitInboxResult): string[] {
 			? `${w.fresh.length} new of ${w.waiting} waiting on you.`
 			: `Nothing new after ${Math.round(w.waitedMs / MS)}s; ${w.waiting} waiting on you. Run it again to keep waiting.`;
 	const fresh = w.fresh.flatMap((item) => {
-		const [first, ...rest] = itemLines(item, false);
+		const [first, ...rest] = itemLines(item);
 		return [`[${item.key}] ${first}`, ...rest];
 	});
 	const cut = w.cut
@@ -211,7 +224,7 @@ export function formatInbox(command: InboxCommand, result: unknown): string {
 		}
 		case "inbox": {
 			const inbox = result as Inbox;
-			const items = inbox.items.flatMap((item) => itemLines(item));
+			const items = inbox.items.flatMap(itemLines);
 			const filtered = command.cursor || command.item || command.repo || command.search;
 			const empty =
 				items.length === 0
@@ -231,7 +244,13 @@ export function formatInbox(command: InboxCommand, result: unknown): string {
 							: "Narrow with --repo, --search or --item.",
 					]
 				: [];
-			return [...items, ...empty, ...cut, statsLine(inbox)].join("\n");
+			const runs = inbox.activity
+				? [...inbox.activity.active, ...inbox.activity.recent].map(
+						(r) =>
+							`${r.status} · ${r.repo} · ${r.title} · ${Math.max(0, Math.floor(((r.endedAt ?? inbox.asOf ?? Date.now()) - r.startedAt) / MS))}s · ${formatSpend(r.usd)} · ${r.nextAction}`,
+					)
+				: [];
+			return [...items, ...empty, ...cut, statsLine(inbox), ...runs].join("\n");
 		}
 		case "inbox.answer": {
 			const { answered, failed, results } = result as InboxAnswered;

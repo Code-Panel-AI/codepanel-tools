@@ -7,12 +7,14 @@
 
 import type { AdminEvals } from "./adminEvalsTypes";
 import type { AdminQuality } from "./adminQualityTypes";
+import type { AdminSeatProblems } from "./adminSeatProblemTypes";
 import { type ClientConfig, CodePanelClient, configFromEnv } from "./client";
 import { TOKEN_PATTERN } from "./clientConfig";
 import type { StoredCredentials } from "./credentials";
 
 export type { AdminEvalRun, AdminEvals, AdminEvalWorkflow } from "./adminEvalsTypes";
 export type { AdminQuality, AdminQualityModel, AdminVerified } from "./adminQualityTypes";
+export type { AdminSeatProblems } from "./adminSeatProblemTypes";
 
 export type AdminStatus = "ok" | "attention";
 
@@ -199,6 +201,7 @@ export interface AdminReviews extends AdminReport {
 		fallbacks: number;
 		truncated: boolean;
 	};
+	seatProblems: AdminSeatProblems;
 }
 
 /** GET /admin/repos (convex/admin/repoValidators.ts). The CLI prints a summary. */

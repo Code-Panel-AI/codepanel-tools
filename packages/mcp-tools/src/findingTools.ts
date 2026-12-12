@@ -91,6 +91,32 @@ const ratingDetails = {
 };
 const batchItem = z.object({ ref: ref.optional(), finding, rating, ...ratingDetails });
 
+const close = z
+	.boolean()
+	.optional()
+	.describe(
+		"With ref and reason deferred only: close the finding now instead of only answering it. reopen_finding undoes it",
+	);
+
+type CloseCall = Parameters<CodePanelClient["dismissFinding"]>[0] & { repo: string; pr: number };
+
+/** `close: true`: a deferral that closes the finding, which a rating alone does not. */
+async function closeDeferred(client: CodePanelClient, call: CloseCall, rating?: "up" | "down") {
+	// A down rating means the finding is wrong, which is a dispute, never a quiet close.
+	if (call.reason !== "deferred" || !call.ref || call.ref === "review" || rating === "down") {
+		throw new CodePanelError(
+			400,
+			'close takes one finding and reason "deferred", never rating "down", e.g. ref: "F3", reason: "deferred", close: true',
+			{ code: "invalid_input" },
+		);
+	}
+	const res = await client.dismissFinding(call);
+	if (hasSteer(res)) return res;
+	const target = { repo: call.repo, pr: call.pr };
+	const review = await safeReview(client, target);
+	return { ...res, steer: steerAfterDismiss(res, review, target, "mcp") };
+}
+
 export const FINDING_TOOLS = [
 	tool({
 		name: DISMISS_TOOL,
@@ -104,7 +130,7 @@ export const FINDING_TOOLS = [
 			findingId: z
 				.string()
 				.optional()
-				.describe("Finding id, from get_review or list_findings, instead of repo, pr and ref"),
+				.describe("Finding id, from get_review, instead of repo, pr and ref"),
 			reason: dismissReason,
 			note,
 			agent,
@@ -123,9 +149,9 @@ export const FINDING_TOOLS = [
 		name: REOPEN_TOOL,
 		title: "Reopen finding",
 		description:
-			'Reopen a dismissed finding. A finding dismissed earlier that a later round reports again stays closed, and get_review lists it under suppressed with who dismissed it, why and when; reopen it here when it is real after all. Name it by findingId, or by repo, pr and ref ("F3"). Reopening one that is not dismissed changes nothing (reopened: false).',
+			'Reopen a dismissed finding. A finding dismissed earlier that a later round reports again stays closed, and get_review lists it under suppressed with who dismissed it, why and when; reopen it here when it is real after all. The same goes for a suppressed entry with reason already_fixed (a fixed finding reported again). Name it by findingId, or by repo, pr and ref ("F3"). Reopening one that is neither changes nothing (reopened: false).',
 		input: {
-			findingId: z.string().optional().describe("Finding id, from get_review or list_findings"),
+			findingId: z.string().optional().describe("Finding id, from get_review"),
 			repo: repo.optional(),
 			pr: pr.optional(),
 			ref: z.string().optional().describe('The finding as the review names it, e.g. "F3"'),
@@ -138,7 +164,7 @@ export const FINDING_TOOLS = [
 		name: RATE_TOOL,
 		title: "Rate finding",
 		description:
-			"Say whether a review finding was right, so the reviewers improve; use it for each finding you acted on or checked. up when it was a real problem (reason fixed, useful or deferred), down when it was wrong (false_positive, wrong_location, not_worth_fixing, duplicate, unclear, other), with a one-sentence note saying why; rating can be left out when the reason settles it. Name one finding with ref (F3, or review for the whole review), or up to 50 with ratings; each item succeeds or fails on its own (ok, error, code). A down rating with false_positive, wrong_location, not_worth_fixing or duplicate disputes the finding: the orchestrator checks the note against the code, usually within minutes, and withdraws, revises or upholds it (dispute in get_review); an upheld one needs fixed or deferred. Rating again replaces your earlier rating. The gate stays blocked until every gated finding is answered by a verdict.",
+			"Say whether a review finding was right, so the reviewers improve; use it for each finding you acted on or checked. up when it was a real problem (reason fixed, useful or deferred), down when it was wrong (false_positive, wrong_location, not_worth_fixing, duplicate, unclear, other), with a one-sentence note saying why; rating can be left out when the reason settles it. Name one finding with ref (F3, or review for the whole review), or up to 50 with ratings; each item succeeds or fails on its own (ok, error, code). A down rating with false_positive, wrong_location, not_worth_fixing or duplicate disputes the finding: the orchestrator checks the note against the code, usually within minutes, and withdraws, revises or upholds it (dispute in get_review). Name the code the note rests on as path:line; dispute.needs on a ruling lists what it was not shown, and disputing once more with it is judged again; an upheld one needs fixed or deferred. A deferred rating answers the finding and leaves it open; add close: true to close it. Rating again replaces your earlier rating. The gate stays blocked until every gated finding is answered by a verdict.",
 		input: {
 			repo,
 			pr,
@@ -152,16 +178,17 @@ export const FINDING_TOOLS = [
 				.max(MAX_BATCH_RATINGS)
 				.optional()
 				.describe("Several ratings in one call, instead of ref and rating"),
+			close,
 			agent,
 		},
 		writes: true,
 		idempotent: true,
-		run: async (c, { ratings, ref, finding: alias, rating: verdict, ...a }) => {
+		run: async (c, { ratings, ref, finding: alias, rating: verdict, close, ...a }) => {
 			const target = { repo: a.repo, pr: a.pr };
 			const one = ref ?? alias;
 			if (ratings) {
 				if (
-					[one, verdict, a.reason, a.note, a.verdict, a.comment].some(
+					[one, verdict, close || undefined, a.reason, a.note, a.verdict, a.comment].some(
 						(value) => value !== undefined,
 					)
 				) {
@@ -186,6 +213,11 @@ export const FINDING_TOOLS = [
 					'ref is missing: name the finding, e.g. ref: "F3" (or pass ratings for several)',
 					{ code: "invalid_input" },
 				);
+			}
+			if (close) {
+				const { reason = a.verdict, note = a.comment } = a;
+				const call = { repo: a.repo, pr: a.pr, ref: one, reason, note, agent: a.agent };
+				return closeDeferred(c, call, verdict);
 			}
 			const res = await c.rate({ ...a, ref: one, rating: verdict });
 			if (hasSteer(res)) return res;

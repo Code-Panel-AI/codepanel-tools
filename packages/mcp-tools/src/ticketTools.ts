@@ -3,7 +3,7 @@
  * person something through their Inbox and waits for the answer, instead of
  * stopping to ask in its own chat where nobody may be looking. The person
  * answers in the Inbox (a choice or a reply) or dismisses it; the agent reads
- * the answer with wait_for_ticket or get_ticket, or withdraws a ticket it
+ * the answer with wait(kind: "ticket") or get_ticket, or withdraws a ticket it
  * no longer needs. A ticket opened `to: "agents"` waits on the account's
  * agents instead: one claims it with claim_ticket, then answers it or passes
  * it to a person with escalate_ticket; list_tickets finds them. Every other
@@ -101,7 +101,7 @@ export const TICKET_TOOLS = [
 		name: "open_ticket",
 		title: "Open ticket",
 		description:
-			'Use it when you need a person to decide or tell you something you cannot find out yourself (which of two approaches, whether to delete data, a missing secret\'s owner): it puts one question in their CodePanel Inbox, where they answer with one press or a short reply, and push notifications reach them. Write question as one line they can answer without context (at most 300 characters); put what they need to know in details. Give at most 2 choices when the answer is one of them, suggested: the answer you would pick and why, and suggestedChoice: that choice exactly as listed, so the Inbox marks it. Name repo (owner/name) when it is about one. Pass to: "agents" when another agent (the Orchestrator, a lead) could settle it from the code, rules or budget, so a person sees it only if they escalate it, or if no agent takes it within 2 hours. Then call wait_for_ticket and carry on with work that does not depend on it; do not open a second ticket for the same question. Needs tasks:write. Returns the ticket.',
+			'Use it when you need a person to decide or tell you something you cannot find out yourself (which of two approaches, whether to delete data, a missing secret\'s owner): it puts one question in their CodePanel Inbox, where they answer with one press or a short reply, and push notifications reach them. Write question as one line they can answer without context (at most 300 characters); put what they need to know in details. Give at most 2 choices when the answer is one of them, suggested: the answer you would pick and why, and suggestedChoice: that choice exactly as listed, so the Inbox marks it. Name repo (owner/name) when it is about one. Pass to: "agents" when another agent (the Orchestrator, a lead) could settle it from the code, rules or budget, so a person sees it only if they escalate it, or if no agent takes it within 2 hours. Then call wait(kind: "ticket", id) and carry on with work that does not depend on it; do not open a second ticket for the same question. Needs tasks:write. Returns the ticket.',
 		input: {
 			question: z.string().trim().min(1).max(TICKET_QUESTION_MAX),
 			details: z.string().trim().max(TICKET_DETAILS_MAX).optional(),
@@ -129,7 +129,7 @@ export const TICKET_TOOLS = [
 		name: "get_ticket",
 		title: "Get ticket",
 		description:
-			'Use it to read one ticket: still open, or how it closed (resolution answered, dismissed or withdrawn) and the person\'s answer. To block until it is answered, use wait_for_ticket instead.',
+			'Use it to read one ticket: still open, or how it closed (resolution answered, dismissed or withdrawn) and the person\'s answer. To block until it is answered, use wait(kind: "ticket", id) instead.',
 		input: { id },
 		output: { ticket },
 		writes: false,

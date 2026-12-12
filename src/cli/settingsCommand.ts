@@ -1,7 +1,8 @@
 /**
  * `codepanel budget …` (GET and POST /api/v1/budget), `codepanel
  * auto-reload …` (GET and POST /api/v1/auto-reload), `codepanel
- * credits-first …` (GET and POST /api/v1/credits-first) and a repository's
+ * credits-first …` (GET and POST /api/v1/credits-first), `codepanel
+ * credits-low …` (GET and POST /api/v1/credits-low) and a repository's
  * review switches (`repos switches`, `repos set --switches`). The text
  * form says what changed; --json prints the whole state before and after.
  */
@@ -12,7 +13,7 @@ import {
 	type BudgetState,
 	type CodePanelClient,
 	type CreditsFirst,
-	type CreditsFirstChange,
+	type CreditsLow,
 	type CrossFamilySetting,
 	ESCALATION_TRIGGERS,
 	type EscalationSetting,
@@ -32,6 +33,7 @@ export type SettingsCommand =
 			monthlyUsd?: number | "default" | null;
 			repo?: string;
 			capUsd?: number | null;
+			agentCapUsd?: number | null;
 	  }
 	| { kind: "repos.switches"; repo: string }
 	| { kind: "autoReload" }
@@ -43,7 +45,25 @@ export type SettingsCommand =
 			monthlyCapUsd?: number;
 	  }
 	| { kind: "creditsFirst" }
-	| { kind: "creditsFirst.set"; enabled: boolean | null };
+	| { kind: "creditsFirst.set"; enabled: boolean | null }
+	| { kind: "creditsLow" }
+	| { kind: "creditsLow.set"; thresholdUsd: number | null };
+
+const SETTINGS_KINDS: ReadonlySet<string> = new Set<SettingsCommand["kind"]>([
+	"budget",
+	"budget.set",
+	"repos.switches",
+	"autoReload",
+	"autoReload.set",
+	"creditsFirst",
+	"creditsFirst.set",
+	"creditsLow",
+	"creditsLow.set",
+]);
+
+export function isSettingsCommand(command: { kind: string }): command is SettingsCommand {
+	return SETTINGS_KINDS.has(command.kind);
+}
 
 function amount(flag: string, value: string): number {
 	const n = value.trim() === "" ? Number.NaN : Number(value);
@@ -52,10 +72,10 @@ function amount(flag: string, value: string): number {
 }
 
 /** `--cap 20|none`; absent leaves the limit. */
-function capFlag(r: Reader): number | null | undefined {
-	const value = r.flag("cap");
+function capFlag(r: Reader, flag = "cap"): number | null | undefined {
+	const value = r.flag(flag);
 	if (value === undefined) return undefined;
-	return value === "none" ? null : amount("cap", value);
+	return value === "none" ? null : amount(flag, value);
 }
 
 /** `--monthly 50|default|none`; absent leaves the budget. */
@@ -75,9 +95,16 @@ export function parseBudget(positionals: string[], r: Reader): SettingsCommand {
 		monthlyUsd: monthlyFlag(r),
 		repo: repoFlag === undefined ? undefined : repoArg(repoFlag),
 		capUsd: capFlag(r),
+		agentCapUsd: capFlag(r, "agent-cap"),
 	};
+	if (command.agentCapUsd !== undefined && !command.repo)
+		throw new UsageError("--agent-cap needs --repo");
 	if (command.capUsd !== undefined && !command.repo) throw new UsageError("--cap needs --repo");
-	if (command.monthlyUsd === undefined && command.capUsd === undefined) {
+	if (
+		command.monthlyUsd === undefined &&
+		command.capUsd === undefined &&
+		command.agentCapUsd === undefined
+	) {
 		throw new UsageError("budget set needs --monthly, or --repo with --cap");
 	}
 	return command;
@@ -119,6 +146,16 @@ export function parseCreditsFirst(positionals: string[]): SettingsCommand {
 		throw new UsageError("credits-first takes on, off or default");
 	}
 	return { kind: "creditsFirst.set", enabled: SWITCH_VALUES[sub] ?? null };
+}
+
+/** `credits-low`, or `credits-low <usd>|off|default`. */
+export function parseCreditsLow(positionals: string[]): SettingsCommand {
+	const [sub, ...rest] = positionals;
+	noExtra(rest);
+	if (sub === undefined) return { kind: "creditsLow" };
+	if (sub === "off") return { kind: "creditsLow.set", thresholdUsd: 0 };
+	if (sub === "default") return { kind: "creditsLow.set", thresholdUsd: null };
+	return { kind: "creditsLow.set", thresholdUsd: amount("credits-low", sub) };
 }
 
 /** `--switches NAME=on,NAME=off,NAME=default`. */
@@ -222,14 +259,29 @@ export function executeSettings(command: SettingsCommand, client: CodePanelClien
 			return client.getCreditsFirst();
 		case "creditsFirst.set":
 			return client.setCreditsFirst(command.enabled);
+		case "creditsLow":
+			return client.request<CreditsLow>("GET", "/credits-low");
+		case "creditsLow.set":
+			return client.request<CreditsLow>(
+				"POST",
+				"/credits-low",
+				{ thresholdUsd: command.thresholdUsd },
+				{ idempotent: true },
+			);
 	}
 }
 
+function creditsLowLine(s: CreditsLow): string {
+	const which = s.source === "default" ? " (default)" : "";
+	if (!s.enabled) return `Credits-low alert: off${which}`;
+	return `Credits-low alert: under $${s.thresholdUsd.toFixed(2)}${which}: you are emailed once when spending takes the balance below it`;
+}
+
 function creditsFirstLine(s: CreditsFirst): string {
-	const how = s.creditsFirst
+	const how = s.enabled
 		? "reviews and agent calls try credits first, then your own keys"
 		: "your own keys first; credits only where you have none";
-	return `Credits first: ${s.creditsFirst ? "on" : "off"}${s.source === "default" ? " (default)" : ""}: ${how}`;
+	return `Credits first: ${s.enabled ? "on" : "off"}${s.source === "default" ? " (default)" : ""}: ${how}`;
 }
 
 /** A null amount is no limit, never zero: "left unlimited" must not read as "left $0". */
@@ -251,14 +303,18 @@ function budgetLines(s: BudgetState): string[] {
 		`${r.repo} cap: ${cap}; spent ${usd(r.spentUsd)}, held ${usd(r.heldUsd)}, left ${usd(r.remainingUsd)} ${status(r.status)}`,
 		`Next round: ${r.review.status}, ${r.review.remainingUsd === null ? "no limit applies" : `${usd(r.review.remainingUsd)} left`}${r.review.limitedBy ? ` (${r.review.limitedBy} limit)` : ""}`,
 	);
+	const models = r.agentModels;
+	if (models)
+		lines.push(
+			`Agent models: ${usd(models.spentUsd)} spent, ${usd(models.heldUsd)} held, ${usd(models.remainingUsd)} left of ${usd(models.capUsd)} this month`,
+		);
 	if (r.review.refusal) lines.push(`Refused: ${r.review.refusal}`);
 	return lines;
 }
 
 function autoReloadLines(s: AutoReload): string[] {
-	const pending = s.pendingSince === null ? "" : ` since ${new Date(s.pendingSince).toISOString()}`;
-	const last =
-		s.lastReloadAt === null ? "" : `; last reload ${new Date(s.lastReloadAt).toISOString()}`;
+	const pending = !s.pendingSince ? "" : ` since ${new Date(s.pendingSince).toISOString()}`;
+	const last = !s.lastReloadAt ? "" : `; last reload ${new Date(s.lastReloadAt).toISOString()}`;
 	const lines = [
 		`Auto-reload: ${s.status}${s.offReason ? ` (${s.offReason})` : ""}${pending}`,
 		`Below ${usd(s.thresholdUsd)}, buy ${usd(s.packUsd)} of credits (${usd(s.chargeUsd)} with the fee); at most ${usd(s.monthlyCapUsd)} a month`,
@@ -312,12 +368,11 @@ export function formatSettings(command: SettingsCommand, result: unknown): strin
 		}
 		case "creditsFirst":
 			return creditsFirstLine(result as CreditsFirst);
-		case "creditsFirst.set": {
-			const { before, after } = result as CreditsFirstChange;
-			return [`Before: ${creditsFirstLine(before)}`, `After: ${creditsFirstLine(after)}`].join(
-				"\n",
-			);
-		}
+		case "creditsFirst.set":
+			return creditsFirstLine(result as CreditsFirst);
+		case "creditsLow":
+		case "creditsLow.set":
+			return creditsLowLine(result as CreditsLow);
 	}
 }
 

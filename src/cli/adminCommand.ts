@@ -1,25 +1,32 @@
 /** Run and print the admin commands (adminArgs.ts). */
-import type {
-	AdminAlertTest,
-	AdminAuditEntry,
+
+import type { AdminAskAnswer } from "@codepanel/client/adminAskClient";
+import {
+	type AdminAlertTest,
+	type AdminAuditEntry,
 	AdminClient,
-	AdminEvals,
-	AdminHandled,
-	AdminInbox,
-	AdminOverview,
-	AdminQuality,
-	AdminRelease,
-	AdminReport,
-	AdminRepos,
-	AdminRevenue,
-	AdminReviews,
-	AdminUserDetail,
-	AdminUserList,
-	AdminWrite,
+	type AdminEvals,
+	type AdminHandled,
+	type AdminInbox,
+	type AdminOverview,
+	type AdminQuality,
+	type AdminRelease,
+	type AdminReport,
+	type AdminRepos,
+	type AdminRevenue,
+	type AdminReviews,
+	type AdminUserDetail,
+	type AdminUserList,
+	type AdminWrite,
 } from "@codepanel/client/adminClient";
+import type { CodePanelClient } from "@codepanel/client/client";
+import { executeActions, formatActionsCommand, isActionsCommand } from "./adminActionsFormat";
 import type { AdminCommand } from "./adminArgs";
+import { executeAsk, formatAsk, isAskCommand } from "./adminAskCommand";
 import { formatEvals } from "./adminEvalsFormat";
 import { formatHandled, formatInbox } from "./adminInboxFormat";
+import { isInboxGroupCommand } from "./adminInboxGroupsArgs";
+import { executeInboxGroups, formatInboxGroupCommand } from "./adminInboxGroupsCommand";
 import { formatQuality } from "./adminQualityFormat";
 import { formatRepos } from "./adminReposFormat";
 import { formatRevenue } from "./adminRevenueFormat";
@@ -27,7 +34,11 @@ import { formatRelease, formatReviews } from "./adminReviewsFormat";
 
 const DATE_CHARS = 10;
 
-export function executeAdmin(command: AdminCommand, admin: AdminClient): Promise<unknown> {
+export function executeAdmin(command: AdminCommand, client: CodePanelClient): Promise<unknown> {
+	if (isInboxGroupCommand(command)) return executeInboxGroups(command, client);
+	if (isActionsCommand(command)) return executeActions(command, client);
+	if (isAskCommand(command)) return executeAsk(command, client);
+	const admin = new AdminClient(client);
 	switch (command.kind) {
 		case "admin.overview":
 			return admin.overview();
@@ -241,6 +252,15 @@ export function formatAdmin(command: AdminCommand, result: unknown): string {
 		}
 		case "admin.alertTest":
 			return formatAlertTest(result as AdminAlertTest);
+		case "admin.inboxGroups":
+		case "admin.answerGroup":
+		case "admin.resolveGroup":
+			return formatInboxGroupCommand(command, result);
+		case "admin.actions":
+		case "admin.retryDisputes":
+			return formatActionsCommand(command, result);
+		case "admin.ask":
+			return formatAsk(result as AdminAskAnswer);
 		default:
 			return formatWrite(result as AdminWrite);
 	}

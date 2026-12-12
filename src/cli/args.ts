@@ -6,14 +6,18 @@
  */
 import { parseAdmin } from "./adminArgs";
 import { parseAgents } from "./agentsCommand";
+import { parseArtifact, parseArtifacts, parseHealth } from "./artifactsCommand";
 import { parseAutopilot } from "./autopilotCommand";
 import { parseCloudSwarm } from "./cloudSwarmCommand";
 import type { Command } from "./command";
 import { parseConnections } from "./connectionsCommand";
 import { parseDecide, parseDecision, parseDecisions } from "./decisionCommand";
 import { parseDefaults } from "./defaultsCommand";
+import { parseDevices } from "./devicesCommand";
+import { parseDoctor } from "./doctorCommand";
 import { parseEnvironment } from "./environmentCommand";
 import { parseEscapes } from "./escapesCommand";
+import { parseEvents, parseTaskReport } from "./eventsCommand";
 import { parseAsk, parseFeedback } from "./feedbackArgs";
 import { parseSwarms } from "./fleetCommand";
 import { parseGateway } from "./gatewayCommand";
@@ -21,23 +25,39 @@ import { parseHandoff } from "./handoffArgs";
 import { parseInbox, parseTickets } from "./inboxCommand";
 import { parseRepoCommand } from "./learningArgs";
 import { parseLocalModels } from "./localModelsCommand";
+import { parseMachines } from "./machinesCommand";
+import { parseOutcomes } from "./outcomesCommand";
 import { parsePlan, parsePlans } from "./planCommand";
+import { parsePolicy } from "./policyCommand";
 import { parsePrecisionAudit } from "./precisionAuditCommand";
-import { parsePresence } from "./presenceCommand";
+import { parsePeers, parsePresence } from "./presenceCommand";
 import { parseQuality } from "./qualityCommand";
 import { parseRecords } from "./recordsCommand";
-import { parseFindings, parseReview, parseRounds, parseSessions } from "./reviewArgs";
+import {
+	parseFindings,
+	parseRequest,
+	parseReview,
+	parseRoundList,
+	parseRounds,
+} from "./reviewArgs";
 import { parseRoute } from "./routeCommand";
 import { parseRules } from "./rulesCommand";
 import { parseRun, parseTasks } from "./runCommand";
 import { parseRunners } from "./runnersCommand";
-import { parseAutoReload, parseBudget, parseCreditsFirst } from "./settingsCommand";
+import { parseReviews, parseSession, parseSessions } from "./sessionCommand";
+import {
+	parseAutoReload,
+	parseBudget,
+	parseCreditsFirst,
+	parseCreditsLow,
+} from "./settingsCommand";
 import { parsePanel, parseRepos } from "./setupArgs";
 import { parseSetup } from "./setupCommand";
 import { parseTask } from "./taskCommand";
 import { parseKeyOrder, parseTeams } from "./teamsCommand";
 import { noExtra, prArg, Reader, repoArg, tokenize } from "./tokens";
 import { UsageError } from "./usageError";
+import { parseWorkloadIdentity } from "./workloadIdentityCommand";
 
 export type { Command } from "./command";
 export { UsageError } from "./usageError";
@@ -67,24 +87,35 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			noExtra(rest);
 			return r.bool("low-cost") ? { kind: group, lowCost: true } : { kind: group };
 		case "whoami":
+		case "billing":
+		case "notifications":
 		case "logout":
 			noExtra(rest);
 			return { kind: group };
 		case "login":
 			noExtra(rest);
-			return { kind: "login", url: r.flag("url"), scopes: r.flag("scopes"), name: r.flag("name") };
+			return {
+				kind: "login",
+				url: r.flag("url"),
+				scopes: r.flag("scopes"),
+				for: r.flag("for"),
+				name: r.flag("name"),
+				allowFewerScopes: r.bool("allow-fewer-scopes"),
+			};
+		case "doctor":
+			return parseDoctor(rest, r);
 		case "repos":
 			return parseRepos(rest[0], rest.slice(1), r);
 		case "panel":
 			return parsePanel(rest, r);
 		case "review":
 			return parseReview(rest, r);
-		case "sessions":
-			return parseSessions(rest, r);
-		case "session":
-			if (!rest[0]) throw new UsageError("expected a session id");
+		case "request":
+			return parseRequest(rest, r);
+		case "round":
+			if (!rest[0]) throw new UsageError("expected a round id");
 			noExtra(rest.slice(1));
-			return { kind: "session", id: rest[0] };
+			return { kind: "round", id: rest[0], outputs: r.bool("outputs") };
 		case "findings":
 			return parseFindings(rest, r);
 		case "feedback":
@@ -92,7 +123,7 @@ function parseCommand(positionals: string[], r: Reader): Command {
 		case "handoff":
 			return parsePrCommand(group, rest, r);
 		case "rounds":
-			return parseRounds(rest);
+			return rest.length === 0 ? parseRoundList(rest, r) : parseRounds(rest);
 		case "spend":
 		case "optimize":
 			noExtra(rest.slice(1));
@@ -105,6 +136,8 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			return parsePrecisionAudit(rest, r);
 		case "escapes":
 			return parseEscapes(rest, r);
+		case "outcomes":
+			return parseOutcomes(rest, r);
 		case "decide":
 			return parseDecide(rest, r);
 		case "decisions":
@@ -113,8 +146,21 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			return parseDecision(rest, r);
 		case "presence":
 			return parsePresence(rest, r);
+		case "projects":
+			noExtra(rest);
+			return { kind: "presence", projects: true };
+		case "peers":
+			return parsePeers(rest, r);
+		case "reviews":
+			return parseReviews(rest, r);
+		case "sessions":
+			return parseSessions(rest, r);
+		case "session":
+			return parseSession(rest, r);
 		case "task":
-			return parseTask(rest, r);
+			return rest[0] === "report" ? parseTaskReport(rest.slice(1), r) : parseTask(rest, r);
+		case "events":
+			return parseEvents(rest, r);
 		case "tasks":
 			return parseTasks(rest, r);
 		case "run":
@@ -139,6 +185,12 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			return parseLocalModels(rest, r);
 		case "runners":
 			return parseRunners(rest);
+		case "machines":
+			return parseMachines(rest);
+		case "devices":
+			return parseDevices(rest, r);
+		case "workload-identity":
+			return parseWorkloadIdentity(rest, r);
 		case "gateway":
 			return parseGateway(rest, r);
 		case "setup":
@@ -163,10 +215,20 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			return parseAutoReload(rest, r);
 		case "credits-first":
 			return parseCreditsFirst(rest);
+		case "credits-low":
+			return parseCreditsLow(rest);
 		case "plans":
 			return parsePlans(rest, r);
 		case "plan":
 			return parsePlan(rest, r);
+		case "policy":
+			return parsePolicy(rest, r);
+		case "artifacts":
+			return parseArtifacts(rest, r);
+		case "artifact":
+			return parseArtifact(rest, r);
+		case "health":
+			return parseHealth(rest);
 		default:
 			return parseRepoCommand(group, rest, r);
 	}

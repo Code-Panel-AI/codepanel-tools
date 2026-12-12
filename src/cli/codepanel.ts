@@ -16,6 +16,7 @@ import { loadConfig } from "@codepanel/client/loadConfig";
 import { SERVER_INFO } from "@codepanel/mcp-tools/shared";
 import { adminNotice } from "./adminCommand";
 import { parseArgs, USAGE, UsageError } from "./args";
+import { executeDoctor, exitCodeDoctor, formatDoctor } from "./doctorCommand";
 import { errorText } from "./errorOutput";
 import { runLogin, runLogout } from "./login";
 import { execute, exitCodeFor, format } from "./run";
@@ -61,6 +62,11 @@ async function main(argv: string[]): Promise<number> {
 	try {
 		if (command.kind === "logout") return await runLogout();
 		if (command.kind === "login") return await runLogin(command, { signal: abort.signal });
+		if (command.kind === "doctor") {
+			const report = executeDoctor(command);
+			console.log(parsed.json ? JSON.stringify(report, null, 2) : formatDoctor(report));
+			return exitCodeDoctor(report);
+		}
 
 		const config = command.kind.startsWith("admin.")
 			? adminConfigFromEnv(process.env, await loadCredentials(process.env))

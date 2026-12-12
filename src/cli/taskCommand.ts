@@ -1,7 +1,8 @@
 /**
  * `codepanel task start <owner/name> --coding-agent <id> [--ticket <key>] --title <t> <prompt...>`
- * queues an agent app task (POST /api/v1/tasks, tasks:write) and wakes a
- * local runner on this machine, if one is listening, so it claims the task
+ * queues an agent app task (POST /api/v1/tasks, tasks:write), in the cloud
+ * unless the server's default for the repository is local; a local one
+ * wakes a runner on this machine, if one is listening, so it claims the task
  * now rather than at its next check. `codepanel task get <taskId>` prints
  * it with its runs; `codepanel task stop <taskId>` cancels it (POST
  * /tasks/cancel), and a local run on it stops at its next step.
@@ -25,7 +26,8 @@ import type {
 } from "@codepanel/client/apiTypes";
 import type { CodePanelClient } from "@codepanel/client/client";
 import { wakeLocalRunner } from "@codepanel/client/localRunner";
-import { formatSpend } from "@codepanel/client/money";
+import type { MachineRequest } from "@codepanel/client/machines";
+import { formatSpend, machineDebit, taskUsd } from "@codepanel/client/money";
 import {
 	executeHandoffs,
 	formatHandoffs,
@@ -33,6 +35,8 @@ import {
 	parseHandoffs,
 	reportLines,
 } from "./handoffsCommand";
+import { machineFlags } from "./machinesCommand";
+import { problemLines } from "./problemText";
 import { noExtra, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -40,12 +44,20 @@ export type TaskCommand =
 	| {
 			kind: "task.start";
 			repo: string;
+			idempotencyKey?: string;
 			codingAgentId?: string;
 			teamId?: string;
 			ticket?: string;
 			title: string;
 			prompt: string;
 			host?: TaskHost;
+			artifactId?: string;
+			lane?: string;
+			writeScope?: string[];
+			acceptanceCommand?: string;
+			maxDiffLines?: number;
+			allowSurfaceGrowth?: boolean;
+			machine?: MachineRequest;
 	  }
 	| { kind: "task.get"; taskId: string }
 	| { kind: "task.stop"; taskId: string }
@@ -58,13 +70,12 @@ const HANDOFF_TIERS = ["economy", "balanced", "frontier"] as const;
 type HandoffTier = (typeof HANDOFF_TIERS)[number];
 
 interface DelegateInput {
-	idempotencyKey?: string;
-	acceptanceCommand?: string;
-	land?: boolean;
 	repo: string;
+	idempotencyKey?: string;
 	title: string;
 	prompt: string;
 	host: "cloud";
+	machine?: MachineRequest;
 	tier?: HandoffTier;
 	model?: string;
 	baseBranch?: string;
@@ -72,6 +83,8 @@ interface DelegateInput {
 	files?: string[];
 	constraints?: string;
 	doneWhen?: string;
+	acceptanceCommand?: string;
+	land?: boolean;
 	handoff: { from: string; session?: string; escalate?: false };
 }
 
@@ -99,20 +112,21 @@ function parseDelegate(first: string | undefined, rest: string[], r: FlagReader)
 		.filter(Boolean);
 	return defined({
 		kind: "task.delegate" as const,
-		idempotencyKey: r.flag("idempotency-key"),
-		acceptanceCommand: r.flag("acceptance-command"),
-		land: r.bool("no-land") ? false : undefined,
 		repo: repoArg(first),
+		idempotencyKey: r.flag("idempotency-key"),
 		title: required(r.flag("title"), "--title <title>"),
 		prompt: required(rest.join(" "), "a prompt saying what to do"),
 		host: "cloud" as const,
 		tier: model ? undefined : (tier ?? "economy"),
 		model: model || undefined,
 		baseBranch: r.flag("base-branch"),
+		machine: machineFlags(r),
 		context: r.flag("context"),
 		files: files && files.length > 0 ? files : undefined,
 		constraints: r.flag("constraints"),
 		doneWhen: r.flag("done-when"),
+		acceptanceCommand: r.flag("acceptance-command"),
+		land: r.bool("no-land") ? false : undefined,
 		handoff: defined({
 			from: "cli",
 			session: r.flag("session")?.trim() || undefined,
@@ -176,16 +190,37 @@ export function parseTask(positionals: string[], r: FlagReader): TaskCommand {
 	if (rawHost !== undefined && !(TASK_HOSTS as readonly string[]).includes(rawHost)) {
 		throw new UsageError(`--host must be one of: ${TASK_HOSTS.join(", ")}`);
 	}
-	return {
-		kind: "task.start",
+	const rawMaxDiff = r.flag("max-diff-lines");
+	const maxDiffLines = rawMaxDiff === undefined ? undefined : Number(rawMaxDiff);
+	if (rawMaxDiff !== undefined && (!Number.isInteger(maxDiffLines) || (maxDiffLines ?? 0) < 1)) {
+		throw new UsageError("--max-diff-lines must be a positive integer");
+	}
+	const rawScope = r.flag("write-scope");
+	const writeScope =
+		rawScope === undefined
+			? undefined
+			: rawScope
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean);
+	return defined({
+		kind: "task.start" as const,
 		repo: repoArg(first),
+		idempotencyKey: r.flag("idempotency-key"),
 		codingAgentId: r.flag("coding-agent"),
 		teamId: r.flag("team"),
 		ticket: r.flag("ticket"),
 		title: required(r.flag("title"), "--title <title>"),
 		prompt: required(rest.join(" "), "a prompt saying what to do"),
-		...(rawHost === undefined ? {} : { host: rawHost as TaskHost }),
-	};
+		host: rawHost as TaskHost | undefined,
+		artifactId: r.flag("artifact")?.trim() || undefined,
+		lane: r.flag("lane")?.trim() || undefined,
+		writeScope,
+		acceptanceCommand: r.flag("acceptance-command")?.trim() || undefined,
+		maxDiffLines,
+		allowSurfaceGrowth: r.bool("allow-surface-growth") ? true : undefined,
+		machine: machineFlags(r),
+	});
 }
 
 export interface TaskStarted extends TaskCreated {
@@ -201,7 +236,7 @@ export async function executeTask(
 		case "task.start": {
 			const { kind: _, ...input } = command;
 			const created = await client.request<TaskCreated>("POST", "/tasks", input);
-			const runnerWoken = command.host === "cloud" ? false : await wake();
+			const runnerWoken = created.task.host === "local" ? await wake() : false;
 			return { ...created, runnerWoken } satisfies TaskStarted;
 		}
 		case "task.delegate": {
@@ -243,7 +278,48 @@ function runLine(r: Run): string {
 	const time = `model ${seconds(r.modelMs)}, tools ${seconds(r.toolMs)}, waiting on you ${seconds(r.ownerWaitMs)}`;
 	const work = `${r.turns ?? "—"} turns, ${r.toolCalls ?? "—"} tool calls`;
 	const pr = r.prNumber === null ? "" : `, PR #${r.prNumber}`;
-	return `  run ${r.attempt} ${r.id}: ${r.status}${outcome}${checks}${pr}; ${r.provider}/${r.modelId}; ${work}; ${time}; ${formatSpend(r.usd)}`;
+	const line = `  run ${r.attempt} ${r.id}: ${r.status}${outcome}${checks}${pr}; ${r.provider}/${r.modelId}; ${work}; ${time}; ${formatSpend(r.usd)}`;
+	const machine = r.sandbox;
+	const usage = machine
+		? [
+				`    ${machine.instance} on ${machine.provider ?? "cloudflare"} · ${seconds(machine.awakeMs)} awake · ${seconds(Math.max(0, machine.awakeMs - machine.busyMs))} idle · ${machine.wakes} ${machine.wakes === 1 ? "start" : "starts"}${machine.destroyFailed ? " · cleanup unconfirmed at run end" : ""}`,
+			]
+		: [];
+	return [line, ...usage, ...(r.problem ? problemLines(r.problem, "    ") : [])].join("\n");
+}
+
+/** Model plus sandbox, split only when a sandbox cost anything. */
+function costLine(cost: NonNullable<TaskDetail["task"]["cost"]>): string {
+	if (!cost.sandboxUsage && cost.sandboxUsd === 0) return taskUsd(cost.totalUsd);
+	return `${taskUsd(cost.totalUsd)} estimated: ${taskUsd(cost.modelUsd)} model, ${taskUsd(cost.sandboxUsd)} machine`;
+}
+
+function taskDetailLine({ task, runs }: TaskDetail): string {
+	const from = task.origin ? `, from ${task.origin}` : "";
+	const head = `${task.id} ${task.status} on ${task.repo ?? "a removed repository"}: ${task.title} (${task.cost ? costLine(task.cost) : formatSpend(task.usd)}, ${runs.length} runs${from})`;
+	const contract = [
+		task.lane ? `lane=${task.lane}` : null,
+		task.writeScope?.length ? `scope=${task.writeScope.join(",")}` : null,
+		task.acceptanceCommand ? `accept="${task.acceptanceCommand}"` : null,
+		task.maxDiffLines ? `maxDiff=${task.maxDiffLines}` : null,
+	].filter(Boolean);
+	const contractLine = contract.length > 0 ? [`  contract: ${contract.join(" · ")}`] : [];
+	const usage = task.cost?.sandboxUsage;
+	const settled = usage
+		? [
+				usage.unsettledRuns && !usage.weightedMs
+					? "  Machine time and debit awaiting settlement"
+					: `  ${usage.unsettledRuns ? "Partial machine settlement" : "Machine time settled"}: ${seconds(usage.weightedMs - usage.overageMs)} included, ${seconds(usage.overageMs)} overage (weighted) · ${machineDebit(usage.chargedMicros)} charged`,
+			]
+		: [];
+	return [
+		head,
+		...(task.sessionId ? [`  Session ${task.sessionId}`] : []),
+		...settled,
+		...contractLine,
+		...runs.map(runLine),
+		...reportLines(task),
+	].join("\n");
 }
 
 export function formatTask(command: TaskCommand, result: unknown): string {
@@ -263,12 +339,8 @@ export function formatTask(command: TaskCommand, result: unknown): string {
 		}
 		case "task.handoffs":
 			return formatHandoffs(result);
-		case "task.get": {
-			const { task, runs } = result as TaskDetail;
-			const from = task.origin ? `, from ${task.origin}` : "";
-			const head = `${task.id} ${task.status} on ${task.repo ?? "a removed repository"}: ${task.title} (${formatSpend(task.usd)}, ${runs.length} runs${from})`;
-			return [head, ...runs.map(runLine), ...reportLines(task)].join("\n");
-		}
+		case "task.get":
+			return taskDetailLine(result as TaskDetail);
 		case "task.stop": {
 			const { before, after } = result as TaskCancelled;
 			return `${after.id} was ${before.status}; now ${after.status}.`;

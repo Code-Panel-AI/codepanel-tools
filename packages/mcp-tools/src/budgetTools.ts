@@ -2,11 +2,13 @@
  * The monthly limits on own-key spend: the account budget across every
  * repository and a repository's own cap (GET and POST /api/v1/budget); and
  * credits auto-reload (GET and POST /api/v1/auto-reload); and whether reviews
- * spend credits before own keys (GET and POST /api/v1/credits-first).
+ * spend credits before own keys (GET and POST /api/v1/credits-first); and
+ * the balance under which the owner hears credits are low (GET and POST
+ * /api/v1/credits-low).
  */
 
 import { z } from "zod";
-import type { SpendReport } from "../../client/src/apiTypes";
+import type { CreditsLow, SpendReport } from "../../client/src/apiTypes";
 import { getOptimization } from "../../client/src/optimizationClient";
 import { repo, tool } from "./define";
 
@@ -44,10 +46,14 @@ export const BUDGET_TOOLS = [
 		name: "set_budget",
 		title: "Set monthly budget",
 		description:
-			"Set the account's monthly budget (monthlyUsd: an amount in USD, \"default\" for the $25 default, or null for no budget) and/or a repository's own monthly cap (repo with capUsd: an amount, or null to remove it so only the account budget applies). A repo cap is checked as well as the account budget, not instead of it. Counts only spend on your own provider keys; plans and credits are not changed. Returns { before, after, changed }: each state has the month, the account's limitUsd and its spend, and with repo that repository's cap.",
+			"Set the account's monthly budget (monthlyUsd: an amount in USD, \"default\" for the $25 default, or null for no budget) and/or a repository's own monthly cap (repo with capUsd: an amount, or null to remove it so only the account budget applies). A repo cap is checked as well as the account budget, not instead of it. For reviews both count only spend on your own provider keys. For agent runs the repo cap counts all of the repository's spend this month, credits and cloud sandbox time included: a run that would pass it is refused (repo_cap) and ends as budget_cap. Plans and credits are not changed. Returns { before, after, changed }: each state has the month, the account's limitUsd and its spend, and with repo that repository's cap.",
 		input: {
 			monthlyUsd: z.union([amount, z.literal("default"), z.null()]).optional(),
 			repo: repo.optional(),
+			agentCapUsd: amount
+				.nullable()
+				.optional()
+				.describe("Monthly model spend by agent runs inside the repository cap, null to clear"),
 			capUsd: amount.nullable().optional().describe("The repository's own cap; needs repo"),
 		},
 		writes: true,
@@ -67,13 +73,13 @@ export const BUDGET_TOOLS = [
 		name: "set_auto_reload",
 		title: "Set credits auto-reload",
 		description:
-			"Turn credits auto-reload on or off, or change it. When on, a balance below thresholdUsd charges the saved card for packUsd of credits plus the purchase fee, at most monthlyCapUsd of credits per calendar month (UTC); a reload that would pass the cap is skipped, not split. Needs a subscription to turn on. First enable defaults: threshold $5, pack $25, cap $100. Turning it on with the balance already below the threshold charges at once. Needs the budget:write scope. Returns the settings before and after, as get_auto_reload.",
+			"Turn credits auto-reload on or off, or change it. When on, a balance below thresholdUsd charges the saved card for packUsd of credits plus the purchase fee, at most monthlyCapUsd of credits per calendar month (UTC); a reload that would pass the cap is skipped, not split. Needs a subscription to turn on. First enable defaults: threshold $5, pack $25, cap $100. Turning it on with the balance already below the threshold charges at once. Needs the budget:write scope. Returns the settings before and after, as the auto_reload setting reads.",
 		input: {
 			enabled: z.boolean().optional(),
 			thresholdUsd: amount.optional().describe("Reload when the balance falls below this"),
 			packUsd: amount
 				.optional()
-				.describe("Credits each reload buys: one of get_auto_reload's packOptionsUsd"),
+				.describe("Credits each reload buys: one of the auto_reload setting's packOptionsUsd"),
 			monthlyCapUsd: amount
 				.optional()
 				.describe("Most credits reloads may buy per month; at least packUsd"),
@@ -86,7 +92,7 @@ export const BUDGET_TOOLS = [
 		name: "get_credits_first",
 		title: "Get credits-first",
 		description:
-			"Whether reviews and agent calls spend CodePanel credits before your own provider keys (creditsFirst; source default|set, default on). With it on, a reviewer whose provider has both your valid key and CodePanel's runs on credits while the balance covers its reservation, and on your own key once it does not; a model with no credits price always uses your key. Off, your own key always wins. get_review's payload.keys says which key paid for each reviewer.",
+			"Whether reviews and agent calls spend CodePanel credits before your own provider keys (enabled; source default|set, default on). With it on, a reviewer whose provider has both your valid key and CodePanel's runs on credits while the balance covers its reservation, and on your own key once it does not; a model with no credits price always uses your key. Off, your own key always wins. get_review's payload.keys says which key paid for each reviewer.",
 		input: {},
 		writes: false,
 		run: (c) => c.getCreditsFirst(),
@@ -95,10 +101,35 @@ export const BUDGET_TOOLS = [
 		name: "set_credits_first",
 		title: "Set credits-first",
 		description:
-			"Turn credits-first on or off (enabled: true|false), or null for the default (on). Applies from the next review round or agent call. Needs the budget:write scope. Returns the setting before and after, as get_credits_first.",
+			"Turn credits-first on or off (enabled: true|false), or null for the default (on). Applies from the next review round or agent call. Needs the budget:write scope. Returns the new setting (enabled, source) and what to do next.",
 		input: { enabled: z.boolean().nullable() },
 		writes: true,
 		idempotent: true,
 		run: (c, a) => c.setCreditsFirst(a.enabled),
+	}),
+	tool({
+		name: "get_credits_low",
+		title: "Get credits-low alert",
+		description:
+			"The CodePanel credit balance under which the owner is alerted once (thresholdUsd, default $5; enabled false when it is 0; source default|set). The alert (get_notifications kind credits_low) opens when spending leaves the balance under it and clears when the balance is back over it. Providers expose no balance for your own API keys, so this covers CodePanel credits only; a dead or empty own key is its own alert (key_no_credits, key_failed).",
+		input: {},
+		writes: false,
+		run: (c) => c.request<CreditsLow>("GET", "/credits-low"),
+	}),
+	tool({
+		name: "set_credits_low",
+		title: "Set credits-low alert",
+		description:
+			"Set the credits-low alert's threshold (thresholdUsd: USD; 0 turns the alert off; null returns it to the default, $5). Lowering it under the balance, or turning it off, clears an open alert. Needs the budget:write scope. Returns the new setting and what to do next.",
+		input: { thresholdUsd: z.number().min(0).nullable() },
+		writes: true,
+		idempotent: true,
+		run: (c, a) =>
+			c.request<CreditsLow>(
+				"POST",
+				"/credits-low",
+				{ thresholdUsd: a.thresholdUsd },
+				{ idempotent: true },
+			),
 	}),
 ];

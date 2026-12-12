@@ -1,5 +1,5 @@
 /**
- * Review commands: `review`, `sessions`, `session`, `findings`, `rounds`.
+ * Review commands: `review`, `rounds` (the list, or a limit with a pull request), `round`, `findings`.
  */
 import { DISMISS_REASONS, type DismissReason } from "@codepanel/client/client";
 import type { LocalReviewCommand } from "./localReview";
@@ -22,9 +22,19 @@ export type ReviewCommand =
 	  }
 	| LocalReviewCommand
 	| LocalSubmitCommand
-	| { kind: "sessions"; repo?: string; status?: "active" | "completed" | "all"; limit?: number }
-	| { kind: "session"; id: string }
-	| { kind: "findings"; repo: string; pr: number; all: boolean }
+	| { kind: "rounds.list"; repo?: string; status?: "active" | "completed" | "all"; limit?: number }
+	| { kind: "round"; id: string; outputs: boolean }
+	| { kind: "request"; id: string; wait: boolean; timeoutSeconds?: number }
+	| { kind: "request.list"; repo: string; pr: number }
+	| {
+			kind: "findings";
+			repo: string;
+			pr: number;
+			all: boolean;
+			detail?: boolean;
+			file?: string;
+			severity?: "critical" | "warning" | "suggestion";
+	  }
 	| {
 			kind: "findings.dismiss";
 			findingId: string;
@@ -120,7 +130,35 @@ export function parseReview(positionals: string[], r: Reader): ReviewCommand {
 	};
 }
 
-export function parseSessions(positionals: string[], r: Reader): ReviewCommand {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** `request <id> [--wait [--timeout s]]`, or `request <owner/name#123>` for a pull request's latest. */
+export function parseRequest(positionals: string[], r: Reader): ReviewCommand {
+	const [first, ...extra] = positionals;
+	if (!first) throw new UsageError("expected a request id, or owner/name#123");
+	const wait = r.bool("wait");
+	const timeout = r.flag("timeout");
+	if (timeout !== undefined && (!wait || !/^[1-9]\d*$/.test(timeout))) {
+		throw new UsageError("--timeout takes a positive number of seconds, with --wait");
+	}
+	if (first.includes("#")) {
+		if (wait) throw new UsageError("--wait takes a request id");
+		const { repo, pr, rest } = prArg(positionals);
+		noExtra(rest);
+		return { kind: "request.list", repo, pr };
+	}
+	noExtra(extra);
+	if (!UUID.test(first))
+		throw new UsageError("a request id is a UUID, as `review --trigger` prints it");
+	return {
+		kind: "request",
+		id: first,
+		wait,
+		...(timeout === undefined ? {} : { timeoutSeconds: Number(timeout) }),
+	};
+}
+
+export function parseRoundList(positionals: string[], r: Reader): ReviewCommand {
 	noExtra(positionals);
 	const status = r.flag("status");
 	if (status !== undefined && !["active", "completed", "all"].includes(status)) {
@@ -131,7 +169,7 @@ export function parseSessions(positionals: string[], r: Reader): ReviewCommand {
 		throw new UsageError("--limit must be a positive integer");
 	}
 	return {
-		kind: "sessions",
+		kind: "rounds.list",
 		repo: r.flag("repo") === undefined ? undefined : repoArg(r.flag("repo")),
 		status: status as "active" | "completed" | "all" | undefined,
 		limit: limit === undefined ? undefined : Number.parseInt(limit, 10),
@@ -174,7 +212,24 @@ export function parseFindings(positionals: string[], r: Reader): ReviewCommand {
 	if (positionals[0] === "reopen") return parseReopen(positionals.slice(1));
 	const { repo, pr, rest } = prArg(positionals);
 	noExtra(rest);
-	return { kind: "findings", repo, pr, all: r.bool("all") };
+	const severity = r.flag("severity");
+	if (
+		severity !== undefined &&
+		severity !== "critical" &&
+		severity !== "warning" &&
+		severity !== "suggestion"
+	) {
+		throw new UsageError("--severity must be critical, warning or suggestion");
+	}
+	return {
+		kind: "findings",
+		repo,
+		pr,
+		all: r.bool("all"),
+		detail: r.bool("detail"),
+		file: r.flag("file"),
+		severity,
+	};
 }
 
 /** What the server reads after `/rounds`: a count, +N, or a word for stop, reset or one more. */

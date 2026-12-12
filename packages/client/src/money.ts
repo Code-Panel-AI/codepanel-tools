@@ -14,3 +14,18 @@ export function formatSpend(amount: number): string {
 	if (amount > 0 && amount < SMALLEST_SHOWN_USD) return "<$0.01";
 	return DOLLARS.format(amount);
 }
+
+/** Task accounting needs the precision of a micro-dollar, especially on short cloud runs. */
+const TASK_USD = new Intl.NumberFormat("en-US", {
+	style: "currency",
+	currency: "USD",
+	maximumFractionDigits: 6,
+});
+
+export function taskUsd(usd: number): string {
+	return usd > 0 && usd < 0.000001 ? "<$0.000001" : TASK_USD.format(usd);
+}
+
+export function machineDebit(micros: number): string {
+	return taskUsd(micros / 1_000_000);
+}

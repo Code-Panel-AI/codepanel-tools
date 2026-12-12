@@ -69,6 +69,6 @@ export function formatSetup(result: unknown): string {
 	const modes = status.providers
 		.filter((p) => p.mode !== "none")
 		.map((p) => `  ${p.provider}: ${p.mode}`);
-	const head = `${status.ready ? "Ready" : "Not ready"}. ${status.summary}`;
+	const head = `Account checks · ${status.ready ? "Passed" : "Incomplete"} · ${status.summary}\nCheck automatic reviews with codepanel repos readiness <owner/name>.`;
 	return [head, ...lines, ...(modes.length ? ["Providers:", ...modes] : [])].join("\n");
 }

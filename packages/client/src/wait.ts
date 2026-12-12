@@ -14,7 +14,7 @@ import {
 	type TriggerArgs,
 	type TriggerResult,
 } from "./client";
-import { classify, type RefusedHead, refusalFor, type Verdict } from "./waitClassify";
+import { classify, queuedFor, type RefusedHead, refusalFor, type Verdict } from "./waitClassify";
 import {
 	type AbsenceMemory,
 	absenceKey,
@@ -210,8 +210,10 @@ async function observe(w: Wait, status: ReviewStatus): Promise<WaitResult | null
 	const refused = refusedResult(w, status);
 	if (refused && options.ignoreSessionId === undefined) return refused;
 	const rawVerdict = classify(status, options, progress.first);
+	const held = rawVerdict === "finished" && pendingDisputesOf(status, options) > 0;
+	// A commit received and not yet started is on its way, so it never counts toward no_review.
 	const verdict: Verdict =
-		rawVerdict === "finished" && pendingDisputesOf(status, options) > 0 ? "waiting" : rawVerdict;
+		held || (rawVerdict === "other" && queuedFor(status, options.headSha)) ? "waiting" : rawVerdict;
 	progress.verdict = verdict;
 	if (verdict === "finished") {
 		w.memory.forget(w.key);
