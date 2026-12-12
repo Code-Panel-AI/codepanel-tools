@@ -6,6 +6,7 @@
  * are in autopilotRunTools.ts.
  */
 
+import { followTask, taskUrl } from "./followTask";
 import { z } from "zod";
 import { TASK_HOSTS, TASK_STATUSES } from "../../client/src/agentLiterals";
 import type { TaskCancelled, TaskDetail, TaskList, TaskRetried } from "../../client/src/apiTypes";
@@ -60,15 +61,18 @@ export const AUTOPILOT_TASK_TOOLS = [
 			"Use it to see how each attempt at a task went. Reads one task with its runs, newest last; a task with no runs is still queued, waiting for a runner to claim it. A task routed because no worker was named also has routedModel (provider/modelId) and routeReason. Each run: each run's id, attempt, status, outcome (pr_opened|no_change|failed|stopped|budget_cap|timed_out, or null while it runs), modelId, usd, checksPassed (null until checks ran), prNumber, startedAt and endedAt. detail: true adds the task's prompt and each run's provider, mode, tokens, activeMs, ownerInterrupts, unansweredQuestions (questions for the owner no one answered; a run with any is no first-try pass) and timings. A pull request's review and merge are read with get_review by repo and prNumber; landing says if its pull request landed.",
 		input: { taskId, detail: detailInput("the prompt and every run field") },
 		output: {
-			task: taskItem.extend({ prompt: z.string().optional().describe("With detail") }),
+			taskUrl: z.string(),
+			task: taskItem.extend({ report: z.looseObject({ state: z.string() }).optional(), prompt: z.string().optional().describe("With detail") }),
 			runs: z.array(runItem),
 		},
 		writes: false,
 		recover: { ...READ_RECOVERY, not_found: TASK_RECOVERY.not_found },
 		run: async (c, { detail, ...args }) => {
 			const found = await c.request<TaskDetail>("GET", "/tasks/get", args);
-			if (detail) return found;
-			return { task: compactTask(found.task), runs: found.runs.map(compactRun) };
+			const url = taskUrl(found.task.id, c.siteOrigin);
+			if (detail) return { ...found, taskUrl: url };
+			const report = found.task.report;
+			return { taskUrl: url, task: { ...compactTask(found.task), ...(report ? { report } : {}) }, runs: found.runs.map(compactRun) };
 		},
 	}),
 	tool({
@@ -106,7 +110,7 @@ export const AUTOPILOT_TASK_TOOLS = [
 				.optional()
 				.describe("With tier: open_weight (default) ranks open-weight coding models first"),
 		},
-		output: { before: taskView, after: taskView },
+		output: { before: taskView, after: taskView, taskUrl: z.string(), nextAction: z.string() },
 		writes: true,
 		idempotent: true,
 		recover: RETRY_RECOVERY,
@@ -114,7 +118,7 @@ export const AUTOPILOT_TASK_TOOLS = [
 			const retried = await c.request<TaskRetried>("POST", "/tasks/retry", a);
 			// The task is queued; wake local runner only when the effective host is not cloud.
 			if (retried.after.host !== "cloud") await context?.localRunner?.wake().catch(() => false);
-			return retried;
+			return { ...retried, ...followTask(retried.after.id, c.siteOrigin) };
 		},
 	}),
 ];

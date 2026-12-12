@@ -8,6 +8,7 @@
  * large record, is compact unless `detail` is set and paged with a cursor.
  * agentAppTools.test.ts fails a tool added here without them.
  */
+import { WAIT_TASK_TOOLS } from "./waitTaskTool";
 import { AUTOPILOT_AGENT_TOOLS } from "./autopilotAgentTools";
 import { AUTOPILOT_CONNECTION_TOOLS } from "./autopilotConnectionTools";
 import { AUTOPILOT_DEFAULTS_TOOLS } from "./autopilotDefaultsTools";
@@ -36,6 +37,7 @@ export const AGENT_APP_TOOLS: ToolDef[] = [
 	...AUTOPILOT_CONNECTION_TOOLS,
 	...AUTOPILOT_RECORD_TOOLS,
 	...AUTOPILOT_TASK_TOOLS,
+	...WAIT_TASK_TOOLS,
 	...CLOUD_SWARM_TOOLS,
 	...AUTOPILOT_RUN_TOOLS,
 	...DELEGATE_TOOLS,

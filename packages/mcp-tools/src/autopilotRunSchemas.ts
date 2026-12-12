@@ -310,6 +310,8 @@ export const runMessageView = z.object({
 });
 export const RUN_MESSAGE_OUTPUT = { message: runMessageView };
 export const TASK_STARTED_OUTPUT = {
+	taskUrl: z.string(),
+	nextAction: z.string(),
 	task: taskView,
 	runnerWoken: z.boolean().describe("A runner on this machine answered and checks now"),
 };

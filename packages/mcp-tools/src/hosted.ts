@@ -58,6 +58,7 @@ export const HOSTED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"cancel_task",
 	"retry_task",
 	"get_run",
+	"wait_for_task",
 	"wait_for_run",
 	"answer_interrupt",
 	"get_run_diff",

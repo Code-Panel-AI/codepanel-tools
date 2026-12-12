@@ -6,6 +6,7 @@
  * submit_handoff, which is a pull request author's notes to its reviewers.
  */
 
+import { followTask, taskUrl } from "./followTask";
 import { z } from "zod";
 import { DEFAULT_HANDOFFS, MAX_HANDOFFS } from "../../client/src/agentLiterals";
 import type { TaskCreated } from "../../client/src/apiTypes";
@@ -122,7 +123,7 @@ export const DELEGATE_TOOLS = [
 				handoff: a.handoff ?? { from: "mcp" },
 			};
 			const created = await c.request<TaskCreated>("POST", "/tasks", body);
-			return { ...created, runnerWoken: false };
+			return { ...created, runnerWoken: false, ...followTask(created.task.id, c.siteOrigin) };
 		},
 	}),
 	tool({
@@ -144,10 +145,12 @@ export const DELEGATE_TOOLS = [
 				.optional()
 				.describe(`Handoffs to list, default ${DEFAULT_HANDOFFS}`),
 		},
-		output: { handoffs: z.array(handoffItem) },
+		output: { handoffs: z.array(handoffItem.extend({ taskUrl: z.string() })) },
 		writes: false,
 		recover: TASK_LIST_RECOVERY,
-		run: async (c, a) =>
-			c.request<{ handoffs: z.infer<typeof handoffItem>[] }>("GET", "/tasks/handoffs", a),
+		run: async (c, a) => {
+			const result = await c.request<{ handoffs: z.infer<typeof handoffItem>[] }>("GET", "/tasks/handoffs", a);
+			return { ...result, handoffs: result.handoffs.map((item) => ({ ...item, taskUrl: taskUrl(item.id, c.siteOrigin) })) };
+		},
 	}),
 ];

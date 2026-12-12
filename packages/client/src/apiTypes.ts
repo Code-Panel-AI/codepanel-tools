@@ -3067,6 +3067,15 @@ export type TaskList = {
 
 export type TaskDetail = {
 	task: {
+		report?: {
+			state: string;
+			summary: string | null;
+			prNumber: number | null;
+			runId: string | null;
+			nextAction: string;
+			verification?: string;
+			landing?: string | null;
+		};
 		prompt: string;
 		trigger: {
 			ruleId: Id<"autopilotRules">;

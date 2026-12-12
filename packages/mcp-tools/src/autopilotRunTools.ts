@@ -5,6 +5,7 @@
  * reads are compact unless `detail` is set; a refusal carries a stable
  * `reason` and the `nextAction` to take (convex/lib/runRefusal.ts).
  */
+import { followTask } from "./followTask";
 import { z } from "zod";
 import { RUN_MESSAGE_MODES, TASK_HOSTS } from "../../client/src/agentLiterals";
 import type {
@@ -105,7 +106,7 @@ export const AUTOPILOT_RUN_TOOLS = [
 			const created = await c.request<TaskCreated>("POST", "/tasks", a);
 			const runnerWoken =
 				a.host === "cloud" ? false : ((await context?.localRunner?.wake()) ?? false);
-			return { ...created, runnerWoken };
+			return { ...created, runnerWoken, ...followTask(created.task.id, c.siteOrigin) };
 		},
 	}),
 	tool({
