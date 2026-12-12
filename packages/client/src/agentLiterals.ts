@@ -68,10 +68,10 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 /**
  * What started a task: a person in the app (`manual`), a token over
- * /api/v1, an MCP client, the CLI, or an autopilot rule (`rule`, with the
- * rule and the event that fired it on the task).
+ * /api/v1, an MCP client, the CLI, an autopilot rule (`rule`, with the
+ * rule and the event that fired it on the task), or PR Steward (`steward`).
  */
-export const TASK_ORIGINS = ["manual", "api", "mcp", "cli", "rule"] as const;
+export const TASK_ORIGINS = ["manual", "api", "mcp", "cli", "rule", "steward"] as const;
 export type TaskOrigin = (typeof TASK_ORIGINS)[number];
 
 /**
@@ -194,9 +194,17 @@ export type SubtaskReviewMode = (typeof SUBTASK_REVIEW_MODES)[number];
  * (apps/runner/networkPolicy.ts); `spend_limit`, the AI Gateway's spend
  * limit ran out on work that stays on its model, or with no cheaper model
  * left, so the run stopped to ask (packages/agent/src/team/spendLimit.ts; the end's
- * note leads with the SPEND_LIMIT_ASKS code).
+ * note leads with the SPEND_LIMIT_ASKS code); `blocked`, an unattended
+ * agent reported that its task or environment is broken
+ * (packages/agent/src/loop/problem.ts).
  */
-export const OWNER_END_REASONS = ["needs_owner", "stuck", "network_needed", "spend_limit"] as const;
+export const OWNER_END_REASONS = [
+	"needs_owner",
+	"stuck",
+	"network_needed",
+	"spend_limit",
+	"blocked",
+] as const;
 export type OwnerEndReason = (typeof OWNER_END_REASONS)[number];
 
 /**
@@ -259,17 +267,7 @@ export interface SubtaskReview {
 	note: string;
 }
 
-/**
- * How an ended run ended. Never "merged": a merge happens after the run, on
- * GitHub, and is read from the review data by `prNumber`.
- */
-export type RunOutcome =
-	| "pr_opened"
-	| "no_change"
-	| "failed"
-	| "stopped"
-	| "budget_cap"
-	| "timed_out";
+export type { RunOutcome } from "./runLiterals";
 
 /**
  * The reason a model call fails with when the account's model gateway's

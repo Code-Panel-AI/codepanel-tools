@@ -1,5 +1,5 @@
 /**
- * The agent app's commands in one place (tasks, runs, the inbox, swarms,
+ * The agent app's commands in one place (sessions, tasks, runs, the inbox, swarms,
  * coding agents, teams, the AI Gateway, the pause, the defaults, the rules), so run.ts hands them
  * over with one check instead of a case per command.
  */
@@ -9,6 +9,7 @@ import { type AutopilotCommand, executeAutopilot, formatAutopilot } from "./auto
 import { type CloudSwarmCommand, executeCloudSwarm, formatCloudSwarm } from "./cloudSwarmCommand";
 import type { Command } from "./command";
 import { type DefaultsCommand, executeDefaults, formatDefaults } from "./defaultsCommand";
+import { type DevicesCommand, executeDevices, formatDevices } from "./devicesCommand";
 import {
 	type EnvironmentCommand,
 	executeEnvironment,
@@ -22,14 +23,23 @@ import {
 	formatLocalModels,
 	type LocalModelsCommand,
 } from "./localModelsCommand";
+import { executeMachines, formatMachines, type MachinesCommand } from "./machinesCommand";
 import { executeRules, formatRules, type RulesCommand } from "./rulesCommand";
 import { executeRun, formatRun, type RunCommand } from "./runCommand";
 import { executeRunners, formatRunners, type RunnersCommand } from "./runnersCommand";
+import { executeSession, formatSession, type SessionCommand } from "./sessionCommand";
 import { executeSetup, formatSetup, type SetupCheckCommand } from "./setupCommand";
 import { executeTask, formatTask, type TaskCommand } from "./taskCommand";
 import { executeTeams, formatTeams, type TeamsCommand } from "./teamsCommand";
+import {
+	executeWorkloadIdentity,
+	formatWorkloadIdentity,
+	isWorkloadIdentity,
+	type WorkloadIdentityCommand,
+} from "./workloadIdentityCommand";
 
 export type AgentAppCommand =
+	| SessionCommand
 	| TaskCommand
 	| CloudSwarmCommand
 	| RunCommand
@@ -43,6 +53,9 @@ export type AgentAppCommand =
 	| EnvironmentCommand
 	| LocalModelsCommand
 	| RunnersCommand
+	| MachinesCommand
+	| DevicesCommand
+	| WorkloadIdentityCommand
 	| InboxCommand
 	| FleetCommand;
 
@@ -55,12 +68,16 @@ const isInbox = (kind: string) => kind === "inbox" || kind.startsWith("inbox.");
 const isAutopilot = (kind: string) => kind === "autopilot" || kind.startsWith("autopilot.");
 const isDefaults = (kind: string) => kind === "defaults" || kind.startsWith("defaults.");
 const isRules = (kind: string) => kind === "rules" || kind.startsWith("rules.");
+const isSession = (kind: string) =>
+	kind === "reviews" || kind === "sessions" || kind.startsWith("session.");
 const isEnv = (kind: string) => kind.startsWith("env.");
+const isDevices = (kind: string) => kind === "devices" || kind.startsWith("devices.");
 
 export function isAgentAppCommand(command: Command): command is AgentAppCommand {
 	const { kind } = command;
 	return (
 		kind === "tasks" ||
+		isSession(kind) ||
 		isAgents(kind) ||
 		isTeams(kind) ||
 		isGateway(kind) ||
@@ -73,6 +90,9 @@ export function isAgentAppCommand(command: Command): command is AgentAppCommand 
 		isEnv(kind) ||
 		kind === "local-models" ||
 		kind === "runners" ||
+		kind === "machines" ||
+		isDevices(kind) ||
+		isWorkloadIdentity(kind) ||
 		kind.startsWith("task.") ||
 		kind.startsWith("cloud-swarm.") ||
 		kind.startsWith("run.")
@@ -83,6 +103,7 @@ export function executeAgentApp(
 	command: AgentAppCommand,
 	client: CodePanelClient,
 ): Promise<unknown> {
+	if (isSession(command.kind)) return executeSession(command as SessionCommand, client);
 	if (command.kind.startsWith("task.")) return executeTask(command as TaskCommand, client);
 	if (command.kind.startsWith("cloud-swarm.")) {
 		return executeCloudSwarm(command as CloudSwarmCommand, client);
@@ -99,10 +120,16 @@ export function executeAgentApp(
 	if (isEnv(command.kind)) return executeEnvironment(command as EnvironmentCommand, client);
 	if (command.kind === "local-models") return executeLocalModels(command, client);
 	if (command.kind === "runners") return executeRunners(command, client);
+	if (command.kind === "machines") return executeMachines(command, client);
+	if (isDevices(command.kind)) return executeDevices(command as DevicesCommand, client);
+	if (isWorkloadIdentity(command.kind)) {
+		return executeWorkloadIdentity(command as WorkloadIdentityCommand, client);
+	}
 	return executeRun(command as RunCommand, client);
 }
 
 export function formatAgentApp(command: AgentAppCommand, result: unknown): string {
+	if (isSession(command.kind)) return formatSession(command as SessionCommand, result);
 	if (command.kind.startsWith("task.")) return formatTask(command as TaskCommand, result);
 	if (command.kind.startsWith("cloud-swarm.")) {
 		return formatCloudSwarm(command as CloudSwarmCommand, result);
@@ -119,5 +146,15 @@ export function formatAgentApp(command: AgentAppCommand, result: unknown): strin
 	if (isEnv(command.kind)) return formatEnvironment(command as EnvironmentCommand, result);
 	if (command.kind === "local-models") return formatLocalModels(result);
 	if (command.kind === "runners") return formatRunners(result);
+	if (command.kind === "machines") return formatMachines(result);
+	if (isDevices(command.kind))
+		return formatDevices(
+			result,
+			command.kind === "devices" &&
+				Boolean(command.deviceKey || command.source || command.project || command.status),
+		);
+	if (isWorkloadIdentity(command.kind)) {
+		return formatWorkloadIdentity(command as WorkloadIdentityCommand, result);
+	}
 	return formatRun(command as RunCommand, result);
 }

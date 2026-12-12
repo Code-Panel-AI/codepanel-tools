@@ -2,8 +2,13 @@
  * Turn a parsed command into API calls, and the result into text.
  */
 
-import { AdminClient } from "@codepanel/client/adminClient";
-import type { PrecisionAudit, SpendReport } from "@codepanel/client/apiTypes";
+import type {
+	BillingState,
+	Notifications,
+	PrecisionAudit,
+	ReviewRequest,
+	SpendReport,
+} from "@codepanel/client/apiTypes";
 import { askAndWait } from "@codepanel/client/ask";
 import type {
 	CodePanelClient,
@@ -13,6 +18,7 @@ import type {
 	HandoffResult,
 	KeyStatus,
 	LocalReviewStored,
+	Me,
 	Model,
 	Panel,
 	Quality,
@@ -22,30 +28,39 @@ import type {
 	Repo,
 	ReviewSnapshot,
 	RoleSummary,
+	RoundDetail,
+	RoundSummary,
 	RoundsResult,
-	SessionDetail,
-	SessionSummary,
 	TriggerResult,
 } from "@codepanel/client/client";
 import type { WaitResult } from "@codepanel/client/wait";
+import type { RequestWaitResult } from "@codepanel/client/waitRequest";
 import { executeAdmin, formatAdmin } from "./adminCommand";
+import { executePeople, formatPeopleCommand } from "./adminPeopleFormat";
 import { executeAgentApp, formatAgentApp, isAgentAppCommand } from "./agentAppCommand";
 import type { Command } from "./args";
+import { executeArtifacts, formatArtifacts } from "./artifactsCommand";
+import { formatBilling, formatWhoamiPlan } from "./billingFormat";
 import { executeConnections, formatConnections } from "./connectionsCommand";
 import { executeDecision, formatDecision } from "./decisionCommand";
 import { executeEscapes, formatEscapes } from "./escapesCommand";
+import { executeEvents, formatEvents } from "./eventsCommand";
 import { formatRating } from "./feedbackArgs";
 import { handoffText } from "./handoffArgs";
 import { executeKnowledge, formatKnowledge } from "./knowledgeCommand";
 import { executeLearning, formatLearning } from "./learningCommand";
 import { executeLocalReview, formatLocalReview, type LocalBrief } from "./localReview";
 import { executeLocalSubmit, formatLocalSubmit } from "./localSubmit";
+import { formatNotifications } from "./notificationsFormat";
+import { executeOutcomes, formatOutcomes } from "./outcomesCommand";
 import { executePanelPlan, formatPanelPlan } from "./panelPlanCommand";
 import { executePlan, formatPlan } from "./planCommand";
+import { executePolicy, formatPolicy } from "./policyCommand";
 import { executePrecisionAudit, formatPrecisionAudit } from "./precisionAuditCommand";
 import { executePresence, formatPresence, type PresenceResult } from "./presenceCommand";
 import { executeQuality, formatQuality } from "./qualityCommand";
 import { executeRecords, formatRecords } from "./recordsCommand";
+import { executeRequest, formatRequest, formatRequestResult } from "./requestCommand";
 import {
 	type ExecuteOptions,
 	executeReview,
@@ -53,9 +68,14 @@ import {
 	formatTrigger,
 	formatWait,
 } from "./reviewCommand";
-import { formatFindings, formatQuestion, formatSession, formatSessionDetail } from "./reviewFormat";
+import { formatFindings, formatQuestion, formatRound, formatRoundDetail } from "./reviewFormat";
 import { executeRoute, formatRoute } from "./routeCommand";
-import { executeSettings, formatRepoSet, formatSettings } from "./settingsCommand";
+import {
+	executeSettings,
+	formatRepoSet,
+	formatSettings,
+	isSettingsCommand,
+} from "./settingsCommand";
 import {
 	connectedText,
 	formatConnectable,
@@ -65,6 +85,8 @@ import {
 	formatRepos,
 	formatRoles,
 	panelIdOrDefault,
+	readinessText,
+	setUpText,
 } from "./setupFormat";
 import { executeSpend, formatOptimization, formatSpendReport } from "./spendCommand";
 
@@ -78,22 +100,39 @@ export async function execute(
 	options: ExecuteOptions = {},
 ): Promise<unknown> {
 	if (isAgentAppCommand(command)) return executeAgentApp(command, client);
+	if (isSettingsCommand(command)) return executeSettings(command, client);
 	switch (command.kind) {
 		case "help":
 		case "login":
 		case "logout":
+		case "doctor":
 			return null;
 		case "spend":
 		case "optimize":
 			return executeSpend(command, client);
 		case "whoami":
 			return client.me();
+		case "billing":
+			return client.billing();
 		case "repos":
-			return command.connectable ? client.listConnectableRepos() : client.listRepos();
+			if (!command.connectable) return client.listRepos();
+			return client.listConnectableRepos({
+				query: command.query,
+				owner: command.owner,
+				limit: command.limit,
+			});
 		case "repos.connect":
 			return client.connectRepo(command.repo);
+		case "repos.readiness":
+			return client.getReviewReadiness(command.repo);
+		case "repos.setup": {
+			const { repo, cost, quality, maxAutoRounds } = command;
+			return client.setUpReviews({ repo, cost, quality, maxAutoRounds });
+		}
 		case "repos.disconnect":
 			return client.disconnectRepo(command.repo);
+		case "repos.resume":
+			return client.resumeDefaultBranch(command.repo);
 		case "repos.set": {
 			const { kind: _, ...args } = command;
 			return client.updateRepoSettings(args);
@@ -133,23 +172,32 @@ export async function execute(
 		}
 		case "keys":
 			return client.keyStatus();
+		case "notifications":
+			return client.notifications();
 		case "review":
 			return executeReview(command, client, options);
 		case "review.local":
 			return executeLocalReview(command, client, options.git);
 		case "review.local.submit":
 			return executeLocalSubmit(command, client, options);
-		case "sessions": {
+		case "rounds.list": {
 			const { kind: _, ...args } = command;
-			return client.listSessions(args);
+			return client.listRounds(args);
 		}
-		case "session":
-			return client.getSession(command.id);
+		case "request":
+			return executeRequest(command, client, options);
+		case "request.list":
+			return client.listReviewRequests(command.repo, command.pr);
+		case "round":
+			return client.getRound(command.id, { outputs: command.outputs });
 		case "findings":
 			return client.listFindings({
 				repo: command.repo,
 				pr: command.pr,
 				includeResolved: command.all,
+				detail: command.detail,
+				file: command.file,
+				severity: command.severity,
 			});
 		case "findings.dismiss":
 			return client.dismissFinding({
@@ -170,6 +218,15 @@ export async function execute(
 		case "plan.create":
 		case "plan.step":
 			return executePlan(command, client, options.signal);
+		case "artifacts":
+		case "artifact":
+		case "artifact.create":
+		case "artifact.update":
+		case "artifact.comment":
+		case "artifact.resolve":
+		case "artifact.decompose":
+		case "health":
+			return executeArtifacts(command, client, options.signal);
 		case "learnings":
 		case "learn":
 		case "learning":
@@ -181,6 +238,27 @@ export async function execute(
 		case "escapes":
 		case "escapes.mark":
 			return executeEscapes(command, client);
+		case "events":
+		case "events.add":
+		case "events.delete":
+		case "events.enable":
+		case "events.test":
+		case "events.deliveries":
+		case "events.redeliver":
+		case "task.report":
+			return executeEvents(command, client);
+		case "outcomes":
+		case "outcomes.add":
+		case "outcomes.mark":
+			return executeOutcomes(command, client);
+		case "policy":
+		case "policy.explain":
+		case "policy.backtest":
+		case "policy.breakGlass":
+		case "policy.proposals":
+		case "policy.checkBaselines":
+		case "policy.resolveProposal":
+			return executePolicy(command, client);
 		case "decision.ask":
 		case "decision.list":
 		case "decision.get":
@@ -195,6 +273,11 @@ export async function execute(
 		case "connections":
 		case "connections.add":
 		case "connections.remove":
+		case "connections.check":
+		case "connections.catalog":
+		case "connections.pause":
+		case "connections.tool":
+		case "connections.approve":
 			return executeConnections(command, client);
 		case "admin.overview":
 		case "admin.report":
@@ -213,15 +296,16 @@ export async function execute(
 		case "admin.inbox":
 		case "admin.handle":
 		case "admin.balance":
-			return executeAdmin(command, new AdminClient(client));
-		case "budget":
-		case "budget.set":
-		case "repos.switches":
-		case "autoReload":
-		case "autoReload.set":
-		case "creditsFirst":
-		case "creditsFirst.set":
-			return executeSettings(command, client);
+		case "admin.inboxGroups":
+		case "admin.answerGroup":
+		case "admin.resolveGroup":
+		case "admin.actions":
+		case "admin.retryDisputes":
+		case "admin.ask":
+			return executeAdmin(command, client);
+		case "admin.people":
+		case "admin.person":
+			return executePeople(command, client);
 		case "feedback": {
 			const { kind: _, agent, ...args } = command;
 			return client.rate({ ...args, agent: agent ?? process.env.CODEPANEL_AGENT });
@@ -251,19 +335,28 @@ export async function execute(
 
 export function format(command: Command, result: unknown): string {
 	if (isAgentAppCommand(command)) return formatAgentApp(command, result);
+	if (isSettingsCommand(command)) return formatSettings(command, result);
 	switch (command.kind) {
 		case "help":
+		case "doctor":
 			return "";
 		case "whoami": {
-			const me = result as { githubUsername: string | null; token: string; scopes: string[] };
-			return `${me.githubUsername ?? "unknown"} via token "${me.token}" (${me.scopes.join(", ")})`;
+			const me = result as Me;
+			const who = `${me.githubUsername ?? "unknown"} via token "${me.token}" (${me.scopes.join(", ")})`;
+			return me.plan ? `${who}\n${formatWhoamiPlan(me.plan)}` : who;
 		}
+		case "billing":
+			return formatBilling(result as BillingState);
 		case "repos":
 			return command.connectable
 				? formatConnectable(result as ConnectableRepo[])
 				: formatRepos(result as Repo[]);
 		case "repos.connect":
 			return connectedText(result as Awaited<ReturnType<CodePanelClient["connectRepo"]>>);
+		case "repos.readiness":
+			return readinessText(result as Awaited<ReturnType<CodePanelClient["getReviewReadiness"]>>);
+		case "repos.setup":
+			return setUpText(result as Awaited<ReturnType<CodePanelClient["setUpReviews"]>>);
 		case "panel":
 			return formatPanels(result as Panel[]);
 		case "panel.tools": {
@@ -276,6 +369,8 @@ export function format(command: Command, result: unknown): string {
 			return formatModels(result as Model[], command.lowCost);
 		case "keys":
 			return formatKeys(result as KeyStatus[]);
+		case "notifications":
+			return formatNotifications(result as Notifications);
 		case "review":
 			if (command.wait) return formatWait(result as WaitResult);
 			return command.trigger
@@ -285,12 +380,18 @@ export function format(command: Command, result: unknown): string {
 			return formatLocalReview(result as LocalBrief);
 		case "review.local.submit":
 			return formatLocalSubmit(result as LocalReviewStored);
-		case "sessions": {
-			const sessions = result as SessionSummary[];
-			return sessions.length ? sessions.map(formatSession).join("\n") : "No sessions.";
+		case "rounds.list": {
+			const rounds = result as RoundSummary[];
+			return rounds.length ? rounds.map(formatRound).join("\n") : "No rounds.";
 		}
-		case "session":
-			return formatSessionDetail(result as SessionDetail);
+		case "request":
+			return formatRequestResult(result as ReviewRequest | RequestWaitResult);
+		case "request.list": {
+			const { requests } = result as { requests: ReviewRequest[] };
+			return requests.length ? requests.map(formatRequest).join("\n") : "No requests.";
+		}
+		case "round":
+			return formatRoundDetail(result as RoundDetail);
 		case "findings":
 			return formatFindings(result as FindingList);
 		case "feedback": {
@@ -308,7 +409,9 @@ export function format(command: Command, result: unknown): string {
 		case "findings.reopen": {
 			const r = result as ReopenResult;
 			const name = r.ref ?? r.id;
-			return r.reopened ? `Reopened ${name}.` : `${name} was not dismissed; nothing changed.`;
+			return r.reopened
+				? `Reopened ${name}.`
+				: `${name} was not dismissed or suppressed; nothing changed.`;
 		}
 		case "knowledge":
 		case "knowledge.set":
@@ -318,6 +421,15 @@ export function format(command: Command, result: unknown): string {
 		case "plan.create":
 		case "plan.step":
 			return formatPlan(command, result);
+		case "artifacts":
+		case "artifact":
+		case "artifact.create":
+		case "artifact.update":
+		case "artifact.comment":
+		case "artifact.resolve":
+		case "artifact.decompose":
+		case "health":
+			return formatArtifacts(command, result);
 		case "learnings":
 		case "learn":
 		case "learning":
@@ -329,6 +441,27 @@ export function format(command: Command, result: unknown): string {
 		case "escapes":
 		case "escapes.mark":
 			return formatEscapes(command, result);
+		case "events":
+		case "events.add":
+		case "events.delete":
+		case "events.enable":
+		case "events.test":
+		case "events.deliveries":
+		case "events.redeliver":
+		case "task.report":
+			return formatEvents(command, result);
+		case "outcomes":
+		case "outcomes.add":
+		case "outcomes.mark":
+			return formatOutcomes(command, result);
+		case "policy":
+		case "policy.explain":
+		case "policy.backtest":
+		case "policy.breakGlass":
+		case "policy.proposals":
+		case "policy.checkBaselines":
+		case "policy.resolveProposal":
+			return formatPolicy(command, result);
 		case "decision.ask":
 		case "decision.list":
 		case "decision.get":
@@ -343,6 +476,11 @@ export function format(command: Command, result: unknown): string {
 		case "connections":
 		case "connections.add":
 		case "connections.remove":
+		case "connections.check":
+		case "connections.catalog":
+		case "connections.pause":
+		case "connections.tool":
+		case "connections.approve":
 			return formatConnections(command, result);
 		case "spend":
 			return formatSpendReport(result as SpendReport);
@@ -365,21 +503,26 @@ export function format(command: Command, result: unknown): string {
 		case "admin.inbox":
 		case "admin.handle":
 		case "admin.balance":
+		case "admin.inboxGroups":
+		case "admin.answerGroup":
+		case "admin.resolveGroup":
+		case "admin.actions":
+		case "admin.retryDisputes":
+		case "admin.ask":
 			return formatAdmin(command, result);
-		case "budget":
-		case "budget.set":
-		case "repos.switches":
-		case "autoReload":
-		case "autoReload.set":
-		case "creditsFirst":
-		case "creditsFirst.set":
-			return formatSettings(command, result);
+		case "admin.people":
+		case "admin.person":
+			return formatPeopleCommand(command, result);
 		case "panel.recommend":
 		case "panel.apply":
 		case "panel.restore":
 			return formatPanelPlan(command, result);
 		case "repos.set":
 			return formatRepoSet(result, command.reviewSwitches !== undefined);
+		case "repos.resume": {
+			const r = result as { resumedPrs: number };
+			return `Default branch pauses resumed (${r.resumedPrs} waiting landing(s) queued).`;
+		}
 		case "handoff": {
 			const r = result as HandoffResult & { steer?: string };
 			const cut = r.truncated ? ", cut to fit" : "";
@@ -396,7 +539,12 @@ export function format(command: Command, result: unknown): string {
 		}
 		case "panel.updateMember": {
 			const { member } = result as Awaited<ReturnType<CodePanelClient["updateMember"]>>;
-			return `Saved ${member.name} (${member._id}): ${member.provider}/${member.modelId}, effort ${member.reasoningEffort ?? "default"}. Review history retained.${member.warnings?.length ? ` Warning: ${member.warnings.join(" ")}` : ""}`;
+			const fallbacks = member.fallbacks
+				? member.fallbacks.length
+					? member.fallbacks.map((f) => `${f.provider}/${f.modelId}`).join(", ")
+					: "none"
+				: "auto (the panel's other providers)";
+			return `Saved ${member.name} (${member.id}): ${member.provider}/${member.modelId}, effort ${member.reasoningEffort ?? "default"}, fallbacks ${fallbacks}. Review history retained.${member.warnings?.length ? ` Warning: ${member.warnings.join(" ")}` : ""}`;
 		}
 		case "panel.addReviewer":
 		case "panel.orchestrator": {

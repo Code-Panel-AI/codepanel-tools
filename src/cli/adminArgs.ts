@@ -3,6 +3,10 @@
  * They need an admin token, see packages/client/src/adminClient.ts.
  */
 import type { AdminFeedbackTopic, MonthlyBudget } from "@codepanel/client/adminClient";
+import type { ActionsCommand } from "./adminActionsFormat";
+import type { AskCommand } from "./adminAskCommand";
+import { type InboxGroupCommand, parseInboxGroups } from "./adminInboxGroupsArgs";
+import { type PeopleCommand, parsePeople } from "./adminPeopleArgs";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -37,10 +41,14 @@ export type AdminCommand =
 	| { kind: "admin.release"; sessionId: string; reason: string }
 	| { kind: "admin.inbox"; topic?: AdminFeedbackTopic }
 	| { kind: "admin.handle"; id: string; reason: string; unhandle: boolean }
-	| { kind: "admin.balance"; provider: string; amountUsd: number; asOf?: string; note: string };
+	| { kind: "admin.balance"; provider: string; amountUsd: number; asOf?: string; note: string }
+	| InboxGroupCommand
+	| ActionsCommand
+	| AskCommand;
 
-interface FlagReader {
+export interface FlagReader {
 	flag(name: string): string | undefined;
+	bool(name: string): boolean;
 	required(name: string): string;
 }
 
@@ -54,6 +62,13 @@ function one(positionals: string[], what: string): string {
 	if (!value) throw new UsageError(`expected ${what}`);
 	noExtra(extra);
 	return value;
+}
+
+/** The question is every positional joined, so it needs no quotes. */
+function askQuestion(positionals: string[]): string {
+	const question = positionals.join(" ").trim();
+	if (!question) throw new UsageError("expected a question");
+	return question;
 }
 
 function amount(text: string | undefined, what: string): number {
@@ -108,7 +123,7 @@ function topicFlag(r: FlagReader): AdminFeedbackTopic | undefined {
 }
 
 /** `rest` is what follows `admin`. */
-export function parseAdmin(rest: string[], r: FlagReader): AdminCommand {
+export function parseAdmin(rest: string[], r: FlagReader): AdminCommand | PeopleCommand {
 	const [sub, ...args] = rest;
 	switch (sub) {
 		case undefined:
@@ -126,12 +141,23 @@ export function parseAdmin(rest: string[], r: FlagReader): AdminCommand {
 		case "evals":
 			noExtra(args);
 			return { kind: "admin.report", report: sub };
+		case "actions":
+			noExtra(args);
+			return { kind: "admin.actions" };
+		case "ask":
+			return { kind: "admin.ask", question: askQuestion(args) };
+		case "retry-disputes":
+			noExtra(args);
+			return { kind: "admin.retryDisputes", reason: r.required("reason") };
 		case "audit":
 			noExtra(args);
 			return { kind: "admin.audit", limit: limit(r) };
 		case "users":
 			noExtra(args);
 			return { kind: "admin.users", cursor: r.flag("cursor") };
+		case "people":
+		case "person":
+			return parsePeople(sub, args, r);
 		case "user":
 			return { kind: "admin.user", login: one(args, "a GitHub login") };
 		case "comp":
@@ -187,7 +213,11 @@ export function parseAdmin(rest: string[], r: FlagReader): AdminCommand {
 			};
 		case "inbox":
 			noExtra(args);
+			if (r.bool("grouped")) return parseInboxGroups(sub, args, r);
 			return { kind: "admin.inbox", topic: topicFlag(r) };
+		case "answer-group":
+		case "resolve-group":
+			return parseInboxGroups(sub, args, r);
 		case "handle":
 		case "unhandle":
 			return {

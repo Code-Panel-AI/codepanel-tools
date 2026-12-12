@@ -42,6 +42,7 @@
 	],
 	"scripts": {
 		"codepanel": "bun src/cli/codepanel.ts",
+		"install:cli": "bun src/cli/install.ts",
 		"mcp": "bun src/mcp/server.ts",
 		"typecheck": "tsc --noEmit",
 		"test": "bun test"

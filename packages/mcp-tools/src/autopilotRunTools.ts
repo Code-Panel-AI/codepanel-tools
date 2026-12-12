@@ -5,8 +5,7 @@
  * reads are compact unless `detail` is set; a refusal carries a stable
  * `reason` and the `nextAction` to take (convex/lib/runRefusal.ts).
  */
-import { followTask } from "./followTask";
-import { REPLY_MAX_CHARS } from "../../client/src/sessionLiterals";
+
 import { z } from "zod";
 import { RUN_MESSAGE_MODES, TASK_HOSTS } from "../../client/src/agentLiterals";
 import type {
@@ -21,6 +20,7 @@ import type {
 	RunStopped,
 	TaskCreated,
 } from "../../client/src/apiTypes";
+import { REPLY_MAX_CHARS } from "../../client/src/sessionLiterals";
 import { waitForRun } from "../../client/src/waitRun";
 import { RUN_RECOVERY, START_TASK_RECOVERY } from "./agentAppRecovery";
 import {
@@ -34,6 +34,9 @@ import {
 	WAIT_RUN_OUTPUT,
 } from "./autopilotRunSchemas";
 import { repo, type ToolContext, tool } from "./define";
+import { followTask } from "./followTask";
+import { machineArg } from "./machineTools";
+import { CALL_LIMIT } from "./waitTools";
 
 const runId = z.string().describe("Id of a run, from get_task's runs");
 const detail = z.boolean().optional();
@@ -47,7 +50,9 @@ export function cappedWaitMs(
 	context: ToolContext | undefined,
 	seconds: number | undefined,
 ): number {
-	const asked = (seconds ?? DEFAULT_WAIT_SECONDS) * MS;
+	// Unasked, a call waits as long as the client allows, so one call usually sees the end.
+	const asked =
+		seconds === undefined ? (context?.maxWaitMs ?? DEFAULT_WAIT_SECONDS * MS) : seconds * MS;
 	return context?.maxWaitMs === undefined ? asked : Math.min(asked, context.maxWaitMs);
 }
 
@@ -58,9 +63,14 @@ export const AUTOPILOT_RUN_TOOLS = [
 		name: START_TASK_TOOL,
 		title: "Start task",
 		description:
-			"Use it when the user wants work handed to a CodePanel coding agent: it queues a task on a connected repository. Pass repo (owner/name), title (one line) and prompt (up to 20,000 characters), and optionally who works it (codingAgentId from list_coding_agents, or teamId from list_teams; with neither, the repository's team or the account's default; with no team either, CodePanel routes it: a cheap call sizes the prompt to a list_models tier (small economy, medium balanced, large frontier; balanced if it fails), and an agent whose record here clears routing's bar wins; task.routedModel and task.routeReason say which and why), host (local, the default, or cloud), prNumber and ticket. A runner creates the run when it claims the task: a local runner on this machine is woken and claims it at once (runnerWoken: true), else one with a checkout of the repository claims it on its next check, so the result has no run id yet; get_task lists the task's runs. Needs tasks:write. Returns { task, runnerWoken }. Undo with cancel_task.",
+			"Use it when the user wants work handed to a CodePanel coding agent, such as \"start a cloud session in CodePanel\": it queues a task on a connected repository, and by default it runs in CodePanel's cloud (a sandbox with a shell and the repository checked out), uses nothing on this machine, and opens a pull request that CodePanel reviews and lands. To pick the model (any provider/modelId from list_models, or a tier) or hand off follow-up work with a brief, use delegate_task. Pass repo (owner/name), title (one line) and prompt (up to 20,000 characters), and optionally who works it (codingAgentId from list_coding_agents, or teamId from list_teams; with neither, the repository's team or the account's default; with no team either, CodePanel routes it: a cheap call sizes the prompt to a list_models tier (small economy, medium balanced, large frontier; balanced if it fails), and an agent whose record here clears routing's bar wins; task.routedModel and task.routeReason say which and why), host, machine (a bigger size or a GPU; list_machines), prNumber and ticket. host: cloud is the default (the repository's environment can set another); local only when the user asks for their own machine, for a CodePanel runner there to claim (runnerWoken: true when one on this machine was woken).  In a client that takes MCP tasks (Claude Code), the call runs in the background and its answer is the run's report, delivered to this session when the run ends; in any other client (the Claude desktop app, ChatGPT, Gemini), call wait as nextAction says, to hear the report in this conversation. Needs tasks:write. Returns { task, runnerWoken, nextAction }; task.host says where it runs. Undo with cancel_task.",
 		input: {
 			repo,
+			idempotencyKey: z
+				.string()
+				.max(128)
+				.optional()
+				.describe("Use a fresh UUID per launch and reuse it unchanged on transport retries."),
 			codingAgentId: z
 				.string()
 				.optional()
@@ -79,8 +89,9 @@ export const AUTOPILOT_RUN_TOOLS = [
 				.enum(TASK_HOSTS)
 				.optional()
 				.describe(
-					"Where to run the task: local (default, local runner) or cloud (CodePanel cloud runner)",
+					"Where it runs: cloud (default: CodePanel's cloud sandbox) or local (a CodePanel runner on the user's machine, only when they ask)",
 				),
+			machine: machineArg.optional(),
 			prNumber: z
 				.number()
 				.int()
@@ -99,6 +110,38 @@ export const AUTOPILOT_RUN_TOOLS = [
 				.describe(
 					"Land its pull request once the gate passes on the head: merge queue, else squash auto-merge (default: host cloud); see task.landing",
 				),
+			artifactId: z
+				.string()
+				.optional()
+				.describe("Optional approved design artifact id this task implements"),
+			lane: z
+				.string()
+				.max(80)
+				.optional()
+				.describe("Domain lane this task operates in (e.g. billing, reviews, web)"),
+			writeScope: z
+				.array(z.string().min(1).max(300))
+				.max(50)
+				.optional()
+				.describe(
+					"Repo-relative path prefixes this task may edit; checked against active ticket leases, presence, and congestion hotspots",
+				),
+			acceptanceCommand: z
+				.string()
+				.max(500)
+				.optional()
+				.describe("Deterministic command proving this task's acceptance criteria"),
+			maxDiffLines: z
+				.number()
+				.int()
+				.min(1)
+				.max(10_000)
+				.optional()
+				.describe("Per-task diff-line blast-radius cap for anti-slop checks"),
+			allowSurfaceGrowth: z
+				.boolean()
+				.optional()
+				.describe("Explicit opt-in permitting net-new workflows, scripts, or rule docs"),
 		},
 		output: TASK_STARTED_OUTPUT,
 		writes: true,
@@ -106,15 +149,15 @@ export const AUTOPILOT_RUN_TOOLS = [
 		run: async (c, a, context) => {
 			const created = await c.request<TaskCreated>("POST", "/tasks", a);
 			const runnerWoken =
-				a.host === "cloud" ? false : ((await context?.localRunner?.wake()) ?? false);
-			return { ...created, runnerWoken, ...followTask(created.task.id, c.siteOrigin) };
+				created.task.host === "local" ? ((await context?.localRunner?.wake()) ?? false) : false;
+			return { ...created, runnerWoken, ...followTask(created.task.id) };
 		},
 	}),
 	tool({
 		name: "get_run",
 		title: "Get run",
 		description:
-			"Use it to read a run once, such as the interruptId to answer. It returns: status (starting, working, waiting, checking, then succeeded, failed or stopped), outcome, model, measures and checks; the interrupts waiting for an answer (waiting, each with its interruptId and what it asks); the committed branch's diff summary; and, once it ends, run.prNumber and run.publish, which name the pull request the runner opened (its review: get_review) or why there is none. To wait for a change, wait_for_run blocks instead of a polling loop. Compact by default, with the task's id, repo, title and status; detail: true adds settled interrupts and the whole task.",
+			"Use it to read a run once, such as the interruptId to answer. It returns: status (starting, working, waiting, checking, then succeeded, failed or stopped), outcome, model, measures and checks; the interrupts waiting for an answer (waiting, each with its interruptId and what it asks); the committed branch's diff summary; and, once it ends, run.prNumber and run.publish, which name the pull request the runner opened (its review: get_review) or why there is none. To wait for a change, wait (kind run) blocks instead of a polling loop. Compact by default, with the task's id, repo, title and status; detail: true adds settled interrupts and the whole task.",
 		input: { runId, detail: detail.describe("Add settled interrupts and the whole task") },
 		output: RUN_DETAIL_OUTPUT,
 		writes: false,
@@ -127,7 +170,7 @@ export const AUTOPILOT_RUN_TOOLS = [
 	tool({
 		name: "wait_for_run",
 		title: "Wait for run",
-		description: `Use it after start_task once the task has a run, and after each answer_interrupt: it blocks until the run ends or an interrupt needs an answer, in one call. Returns { reason, cursor, source, detail }: reason ended, needs_you (an interrupt waits; answer_interrupt answers it) or timeout (still running; calling again resumes); detail is get_run's compact view; get_run_diff reads the patch. A call returns within about ${DEFAULT_WAIT_SECONDS} seconds by default, and never later than the server allows the client (about 45 seconds, longer for a client that streams progress), whatever timeoutSeconds asks. On this machine's runner it follows the run's events and reports each status as progress; pass cursor back as afterSeq to resume there.`,
+		description: `Use it after start_task once the task has a run, and after each answer_interrupt: it blocks until the run ends or an interrupt needs an answer, in one call. Returns { reason, cursor, source, detail }: reason ended, needs_you (an interrupt waits; answer_interrupt answers it) or timeout (still running; calling again resumes); detail is get_run's compact view; get_run_diff reads the patch. One call blocks as long as the server allows the client (${CALL_LIMIT}), or timeoutSeconds when shorter. On this machine's runner it follows the run's events and reports each status as progress; pass cursor back as afterSeq to resume there.`,
 		input: {
 			runId,
 			until: z
@@ -143,9 +186,7 @@ export const AUTOPILOT_RUN_TOOLS = [
 				.positive()
 				.max(MAX_WAIT_SECONDS)
 				.optional()
-				.describe(
-					`Seconds to wait, default ${DEFAULT_WAIT_SECONDS}; the server's own cap wins when shorter`,
-				),
+				.describe("Seconds to wait, default your client's limit; that limit wins when shorter"),
 		},
 		output: WAIT_RUN_OUTPUT,
 		writes: false,
@@ -169,7 +210,7 @@ export const AUTOPILOT_RUN_TOOLS = [
 		name: "answer_interrupt",
 		title: "Answer interrupt",
 		description:
-			"Use it when wait_for_run returns needs_you, to answer what the run is waiting on: runId, interruptId (from get_run's or wait_for_run's waiting) and answer allow or deny. A question (kind question) can instead get answer reply with text (up to 4,000 characters), which goes back to the agent as the owner's reply; the app's Let it decide sends \"Use your judgment: choose what you think is best, go on, and say in your final reply what you chose and why.\" The run goes on at once on this machine's runner, elsewhere within 10 seconds; a denied action is not taken and the agent is told why. The same answer again changes nothing; a reply to a permission, a settled or expired interrupt, or an ended run is refused with reason and nextAction. Needs interrupts:answer, which an agent's token has only when the owner ticked it; without it the call is refused (missing_scope). Returns { before, after }.",
+			"Use it when wait (kind run) returns needs_you, to answer what the run is waiting on: runId, interruptId (from get_run's or wait's waiting) and answer allow or deny. A question (kind question) can instead get answer reply with text (up to 4,000 characters), which goes back to the agent as the owner's reply; the app's Let it decide sends \"Use your judgment: choose what you think is best, go on, and say in your final reply what you chose and why.\" The run goes on at once on this machine's runner, elsewhere within 10 seconds; a denied action is not taken and the agent is told why. The same answer again changes nothing; a reply to a permission, a settled or expired interrupt, or an ended run is refused with reason and nextAction. Needs interrupts:answer, which an agent's token has only when the owner ticked it; without it the call is refused (missing_scope). Returns { before, after }.",
 		input: {
 			runId,
 			interruptId: z.string().describe("From get_run's waiting"),

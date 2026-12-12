@@ -48,7 +48,7 @@ export const AUTOPILOT_DEFAULTS_TOOLS = [
 		name: "set_agent_defaults",
 		title: "Set agent defaults",
 		description:
-			"Use it when the owner names which agent or team should be the default for a role. Sets only the roles given; auto clears one. Ids come from list_coding_agents and list_teams; a team fits newThread only. Needs agents:write. Returns { before, after }, each as get_agent_defaults; send before's values back to undo.",
+			"Use it when the owner names which agent or team should be the default for a role. Sets only the roles given; auto clears one. Ids come from list_coding_agents and list_teams; a team fits newThread only. Needs agents:write. Returns { before, after }, each as the agent_defaults setting reads; send before's values back to undo.",
 		input: roleShape((role) => z.string().optional().describe(ROLE_INPUT[role])),
 		output: { before: defaultsView, after: defaultsView },
 		writes: true,

@@ -13,6 +13,7 @@ import {
 	type WaitResult,
 	waitForReview,
 } from "@codepanel/client/wait";
+import type { RequestWaitResult } from "@codepanel/client/waitRequest";
 import type { Command } from "./args";
 import type { GitRunner } from "./localReview";
 
@@ -77,6 +78,7 @@ export function formatReview(r: ReviewSnapshot): string {
 	return [
 		head,
 		formatRounds(r.rounds, r.payload?.nextRound),
+		...resourceLines(r.payload?.resources),
 		formatGate(r.gate),
 		...verdict,
 		...next,
@@ -85,6 +87,61 @@ export function formatReview(r: ReviewSnapshot): string {
 		...convergence,
 		...findingLines(r),
 	].join("\n");
+}
+
+const usd = (amount: number) => `USD ${amount.toFixed(2)}`;
+export function nextRoundLine(amount: number, sample: number) {
+	const price = amount > 0 && amount < 0.01 ? "under USD 0.01" : usd(amount);
+	return (
+		"Similar round estimate " +
+		price +
+		" (mean of " +
+		sample +
+		" fully priced review" +
+		(sample === 1 ? "" : "s") +
+		" on this PR)"
+	);
+}
+const shortOf = (value: string | null) => value?.slice(0, 7) ?? "none";
+
+/** payload.resources: the commit judged, what is pending and what is left to spend. */
+function resourceLines(res: Payload["resources"]): string[] {
+	if (!res) return [];
+	const pushed = res.headPushedAt ? `, received ${res.headPushedAt}` : "";
+	const cost = res.lastRoundCostUsd === null ? "" : ` Last round ${usd(res.lastRoundCostUsd)}.`;
+	const left = res.budget?.remainingUsd ?? null;
+	const budget = left === null ? "" : ` Budget left this month ${usd(left)}.`;
+	const lines = [
+		`Head ${shortOf(res.headSha)}${pushed}; reviewed ${shortOf(res.reviewedSha)}.${cost}${budget}`,
+	];
+	if (res.nextRoundEstimate) {
+		const { usd: amount, sample } = res.nextRoundEstimate;
+		lines.push(nextRoundLine(amount, sample));
+	}
+	if (res.queued) {
+		const start = res.queued.expectedStartAt
+			? `starts by ${res.queued.expectedStartAt}`
+			: "waits behind the run ahead of it";
+		lines.push(`Queued: ${shortOf(res.queued.headSha)} ${start}.`);
+	}
+	const { disputes, fixes } = res.settlesBy;
+	if (disputes) lines.push(`Disputes count by ${disputes} whatever the answer.`);
+	if (fixes) lines.push(`Ratings of fixed count at ${fixes} if no newer commit arrives.`);
+	if (res.defaultBranch) {
+		const db = res.defaultBranch;
+		if (db.status === "red") {
+			const checks = db.failingChecks.length > 0 ? `: ${db.failingChecks.join(", ")}` : "";
+			const pause = db.timedOut
+				? "paused >4h (main_red_timeout)"
+				: db.paused
+					? "paused"
+					: "manual resume active";
+			lines.push(`Default branch ${db.branch} is red (${pause}${checks}).`);
+		} else {
+			lines.push(`Default branch ${db.branch}: ${db.status}.`);
+		}
+	}
+	return lines;
 }
 
 /** The server's next step, so the CLI never rebuilds it from the gate and verdict. */
@@ -130,14 +187,21 @@ const STATUS_PROBLEM = {
 function formatGate(gate: ReviewSnapshot["gate"]): string {
 	if (gate.level === "off") return "Gate: off.";
 	const settling = gate.settling ?? [];
-	const line =
-		gate.blocking && gate.unanswered.length === 0 && settling.length > 0
+	const line = gate.noVerdictReason
+		? `Gate: ${gate.noVerdictReason}.`
+		: gate.blocking && gate.unanswered.length === 0 && settling.length > 0
 			? `Gate: pending until the fix rated fixed is pushed: ${settling.join(", ")}.`
 			: gate.blocking
 				? `Gate: blocking until fixed or answered with /feedback: ${gate.unanswered.join(", ")}.`
 				: "Gate: passing; every gated finding is fixed or answered.";
-	if (gate.status === undefined || gate.status === "posted") return line;
-	return `${line} ${STATUS_PROBLEM[gate.status]}, so this is the only gate.`;
+	const mode =
+		gate.mode === "advisory"
+			? " Advisory: the CodePanel status never blocks the merge."
+			: gate.mode === "external"
+				? " The repository's own gate decides the merge from this verdict."
+				: "";
+	if (gate.status === undefined || gate.status === "posted") return `${line}${mode}`;
+	return `${line}${mode} ${STATUS_PROBLEM[gate.status]}, so this is the only gate.`;
 }
 
 /** One line on what to do next; `--json` prints the whole payload. */
@@ -177,7 +241,9 @@ function formatRounds(
 
 /** `review --trigger`: scheduled now, or queued behind the run that holds the pull request. */
 export function formatTrigger(repo: string, pr: number, r: TriggerResult): string {
-	const follow = `Follow it with: codepanel review ${repo}#${pr} --wait`;
+	const follow = r.requestId
+		? `Follow it with: codepanel request ${r.requestId} --wait`
+		: `Follow it with: codepanel review ${repo}#${pr} --wait`;
 	if (!r.queued) return `Review scheduled. ${follow}`;
 	const behind = r.queuedBehind === "dispute" ? "a dispute run" : "a review round";
 	return `Review queued behind ${behind} already running on this pull request; it starts when that run ends. ${follow}`;
@@ -227,6 +293,11 @@ function questionExitCode(q: Question): number {
  */
 export function exitCodeFor(command: Command, result: unknown): number {
 	if (command.kind === "ask") return questionExitCode(result as Question);
+	if (command.kind === "request" && command.wait) {
+		const { status } = result as RequestWaitResult;
+		if (status === "aborted") return REVIEW_EXIT.interrupted;
+		return status === "timeout" ? REVIEW_EXIT.timeout : REVIEW_EXIT.done;
+	}
 	if (command.kind !== "review" || !command.wait) return REVIEW_EXIT.done;
 	const r = result as WaitResult;
 	switch (r.status) {

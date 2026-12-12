@@ -110,6 +110,33 @@ const item = z.object({
 	nextAction: z.string().describe("The call that settles it"),
 });
 
+const activityRow = z.object({
+	runId: z.string(),
+	taskId: z.string(),
+	title: z.string(),
+	repo: z.string(),
+	status: z.string(),
+	model: z.string(),
+	usd: z.number(),
+	prNumber: z.number().nullable(),
+	startedAt: z.number(),
+	endedAt: z.number().nullable(),
+	updatedAt: z.number(),
+	fileCount: z.number(),
+	filesTruncated: z.boolean().nullable(),
+	checksPassed: z.boolean().nullable(),
+	endReason: z.string().nullable(),
+	nextAction: z.string(),
+});
+const activity = z
+	.object({
+		active: z.array(activityRow),
+		recent: z.array(activityRow),
+		moreActive: z.boolean(),
+		moreRecent: z.boolean(),
+	})
+	.optional();
+
 const stats = z.object({
 	running: z.number(),
 	queued: z.number(),
@@ -118,6 +145,7 @@ const stats = z.object({
 	counted: z
 		.boolean()
 		.describe("False until every existing task was counted once; partial till then"),
+	mergeSkipped: z.literal(true).optional(),
 	mergeRate: z
 		.number()
 		.nullable()
@@ -144,6 +172,16 @@ export const INBOX_TOOLS = [
 		description:
 			"Use it to see everything across the account's runs that waits on the owner, and settle it in as few calls as possible. On the first batch, totals counts matching items before batch limits by project. A null repo means account-wide. Refresh at the first deadlineAt on a group before answering it (compare to asOf, both epoch ms). Items are sorted by blocks (how many runs each holds up); each has an id, kind (permission|question|review_blocked|review_escalated|decision_escalated|design_objection|budget_stop|plan_stop|owner_end|rule_off|key_no_credits|key_failed|event_endpoint_disabled), summary, since (epoch ms), targets (each with runId, taskId, interruptId, title, repo, modelId, teamId) and nextAction, the call that settles it: answer_batch for a permission over every target, answer_interrupt for a question, retry_task or dismiss_inbox_item for an ended run (an owner_end with reason blocked is a run whose agent reported its task or environment broken: get_run reads its problem; an owner_end with reason runner_lost is a run whose runner stopped answering, which CodePanel ended; retry_task runs it again; a plan_stop needs the account's owner to subscribe first: agent runs need a plan), for a review_blocked item with a subject (a pull request whose CodePanel status fails: if you wrote it, get_review on subject.repo and subject.prNumber, then fix and push or rate each finding), a person's call for a review_escalated item (findings the review hands to a person, on subject.repo and subject.prNumber: get_review, then they fix, dismiss or rate each), a decision_escalated one (subject.decision: get_decision, then they answer with override_decision), or a design_objection one (open blocking objection on subject.artifactId: get_artifact, revise or reply, then resolve_artifact_comment), turning the rule back on (dashboard or CLI) for a rule_off item (an autopilot rule CodePanel turned off after 3 failed tasks; its id is rule:<ruleId> and it has no targets), and for a key_no_credits item (an own provider key whose account ran out of credits, id key:<provider>, no targets) adding credits with that provider or moving the seats on it to CodePanel credits or another provider (update_reviewer); it leaves once a call on the key succeeds, or after a day. A ticket item (id ticket:<id>, no targets) is a question an agent asked a person with open_ticket: the person answers it with answer_ticket (ticket.id, one of ticket.choices or a reply) or dismisses it. A key_failed item (an own provider key the provider rejected or said expired, id key_failed:<provider>, no targets) needs the owner to replace the key in the browser at Settings; its summary says whether they were already emailed, so tell them once and carry on; it leaves when the key is saved. An event_endpoint_disabled item (an event endpoint CodePanel turned off after its deliveries kept failing, id event_endpoint:<endpointId>, no targets): fix the receiver, then enable_event_endpoint; list_event_deliveries shows what it missed. When cut is true, pass nextCursor as cursor with unchanged filters to continue. Only act on returned targets. stats: running, queued and waiting tasks, succeededToday, mergeRate of the latest agent pull requests (null with none closed), and spentTodayUsd against dayCapUsd.",
 		input: {
+			activity: z
+				.literal("recent")
+				.optional()
+				.describe("Include five active and five recently ended runs. Only repo filters activity."),
+			stats: z
+				.literal("live")
+				.optional()
+				.describe(
+					"Skip merge history for live refreshes. Returns mergeSkipped with a null rate and zero sample.",
+				),
 			cursor: z
 				.string()
 				.min(1)
@@ -169,6 +207,7 @@ export const INBOX_TOOLS = [
 				.describe("Exact open item ID. A permission ID selects just the named request."),
 		},
 		output: {
+			activity,
 			nextCursor: z.string().nullable().optional(),
 			totals: z
 				.object({

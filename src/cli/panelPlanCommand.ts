@@ -23,7 +23,7 @@ export type PanelPlanCommand =
 
 const LEVELS: readonly GoalLevel[] = ["low", "medium", "high"];
 
-function level(r: Reader, name: string): GoalLevel | undefined {
+export function goalLevel(r: Reader, name: string): GoalLevel | undefined {
 	const value = r.flag(name);
 	if (value === undefined) return undefined;
 	if (!(LEVELS as readonly string[]).includes(value)) {
@@ -44,8 +44,8 @@ function maxUsd(r: Reader): number | undefined {
 function goal(r: Reader): PanelGoalArgs {
 	const repo = r.flag("repo");
 	return {
-		cost: level(r, "cost"),
-		quality: level(r, "quality"),
+		cost: goalLevel(r, "cost"),
+		quality: goalLevel(r, "quality"),
 		repo: repo === undefined ? undefined : repoArg(repo),
 		panelId: r.flag("panel"),
 		roles: r

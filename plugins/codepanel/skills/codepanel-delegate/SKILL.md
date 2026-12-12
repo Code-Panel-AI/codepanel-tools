@@ -50,7 +50,7 @@ To name a model yourself, pass `model` as `provider/modelId` from `list_models`.
 - `nextAction`: the one call to make next.
 - `escalation`: present when a failed run climbed one tier on its own (`from`, `to`, the failed run). The task is working again on the stronger model, so wait for it rather than retrying.
 
-If you are still working, call `wait_for_run` on the task's run and keep going on your own change in between. Do not sit idle waiting.
+If you are still working, call `wait` with `kind: "task"` and the task's id and keep going on your own change in between. Do not sit idle waiting.
 
 Tell the user each task you delegated: its id, title and tier. When you resume work on the branch, after a break or a compaction, call `list_handoffs` with `session` set to the branch: it lists every handoff from it with its report. `repo` lists the whole repository's handoffs; `get_task` reads one.
 

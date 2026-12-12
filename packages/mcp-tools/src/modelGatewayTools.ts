@@ -45,7 +45,7 @@ export const MODEL_GATEWAY_TOOLS = [
 		name: "set_model_gateway",
 		title: "Set AI Gateway",
 		description:
-			"Use it to route agent app model calls through a Cloudflare AI Gateway, or to turn it off. Sets accountId (32 hex), gatewayName (the gateway's id in Cloudflare), enabled and/or storedKeys (true when the gateway holds the provider keys itself: calls then send no key, need none saved in CodePanel, never go direct and never run on credits). Only calls on the owner's own keys to the providers get_model_gateway lists take it; CodePanel credits always go direct. The gateway is used only once its token is saved, which the owner does in the browser (Settings → Provider keys); a new accountId or gatewayName drops the saved token for that reason. Needs agents:write. Returns { before, after }, so one more call with before's values undoes it.",
+			"Use it to route agent app model calls through a Cloudflare AI Gateway, or to turn it off. Sets accountId (32 hex), gatewayName (the gateway's id in Cloudflare), enabled and/or storedKeys (true when the gateway holds the provider keys itself: calls then send no key, need none saved in CodePanel, never go direct and never run on credits). Only calls on the owner's own keys to the providers the model_gateway setting lists take it; CodePanel credits always go direct. The gateway is used only once its token is saved, which the owner does in the browser (Settings → Provider keys); a new accountId or gatewayName drops the saved token for that reason. Needs agents:write. Returns { before, after }, so one more call with before's values undoes it.",
 		input: {
 			accountId: z
 				.string()

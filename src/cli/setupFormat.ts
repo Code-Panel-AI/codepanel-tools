@@ -5,6 +5,7 @@ import type {
 	Model,
 	Panel,
 	Repo,
+	ReviewBlocker,
 	RoleSummary,
 } from "@codepanel/client/client";
 /** Panel subcommands default to the user's default panel. */
@@ -14,13 +15,61 @@ export async function panelIdOrDefault(client: CodePanelClient, panelId?: string
 	const chosen = panels.find((p) => p.isDefault) ?? panels[0];
 	if (!chosen)
 		throw new Error("No review panel yet. Add a provider key in Settings → Provider keys first.");
-	return chosen._id;
+	return chosen.id;
+}
+
+/** Whether reviews will run, then each blocker with where it is cleared. */
+function readinessLines(r: { ready: boolean; blockers: ReviewBlocker[] }): string[] {
+	if (r.ready) return ["Ready for eligible pull requests."];
+	const who = {
+		api: "agent",
+		browser: "person, in the browser",
+		github: "person, on GitHub",
+	} as const;
+	return [
+		"Not ready yet:",
+		...r.blockers.map((b) => `- ${b.message} Next (${who[b.fixIn]}): ${b.nextAction}`),
+	];
+}
+
+/** A read reports only what CodePanel can verify before a pull request opens. */
+export function readinessText(
+	r: Awaited<ReturnType<CodePanelClient["getReviewReadiness"]>>,
+): string {
+	const webhook = r.webhookInstalled ? "webhook recorded" : "no webhook recorded";
+	const next = r.ready ? [r.nextAction] : [];
+	return [`${r.repo} · ${webhook}`, ...readinessLines(r), ...next].join("\n");
 }
 
 /** The connect result, then what the repository still needs for agents, if anything. */
 export function connectedText(c: Awaited<ReturnType<CodePanelClient["connectRepo"]>>): string {
 	const next = c.nextSteps.map((step) => `Next: ${step}`);
-	return [`Connected ${c.fullName}; webhook installed.`, ...next].join("\n");
+	const hook = c.webhookInstalled ? "webhook installed" : "no webhook recorded";
+	return [`Connected ${c.fullName}; ${hook}.`, ...readinessLines(c), ...next].join("\n");
+}
+
+/** `repos setup`: what this call did, whether reviews will run, and how to undo the panel. */
+export function setUpText(s: Awaited<ReturnType<CodePanelClient["setUpReviews"]>>): string {
+	const connected = {
+		connected: "Connected",
+		already_connected: "Already connected:",
+		not_connected: "Not connected:",
+	}[s.connected];
+	const panel = s.panel
+		? [`Panel: ${s.panel.unchanged ? "unchanged" : s.panel.changes.join("; ") || "applied"}.`]
+		: [];
+	// The undo is of the panel as this call found it, printed only when this call changed it: a repeat's would undo nothing.
+	const undo =
+		s.undo && s.panel && !s.panel.unchanged
+			? [`Undo (save to a file for codepanel panel restore --file): ${JSON.stringify(s.undo)}`]
+			: [];
+	return [
+		`${connected} ${s.repo}.`,
+		...panel,
+		...readinessLines(s),
+		...s.nextSteps.map((x) => `Next: ${x}`),
+		...undo,
+	].join("\n");
 }
 
 export function formatRepos(repos: Repo[]): string {
@@ -43,10 +92,16 @@ export function formatRepos(repos: Repo[]): string {
 			const gate = r.settings.gate ? `  gate ${r.settings.gate}` : "";
 			const inline = r.settings.inlineSuggestions ? "  inline suggestions" : "";
 			const approve = r.settings.autoApproveOnPass ? "  auto-approve" : "";
+			const steward = r.settings.steward ? "  steward" : "";
+			const redPause = r.settings.pauseOnRedMain === false ? "  red-main-pause off" : "";
+			const branchHealth =
+				r.defaultBranchHealth?.status === "red" ? `  ${r.defaultBranch} RED` : "";
+			const rules =
+				r.settings.descriptionRulesBlock === false ? "  description rules advisory" : "";
 			const trusted = r.settings.trustedBotAuthors?.length
 				? `  trusts ${r.settings.trustedBotAuthors.join(", ")}`
 				: "";
-			return `${r.githubFullName}  ${state}${rounds}${botCap}${trusted}${stepBack}${gate}${inline}${approve}${r.settings.panelId ? `  panel ${r.settings.panelId}` : ""}${hook}`;
+			return `${r.githubFullName}  ${state}${rounds}${botCap}${trusted}${stepBack}${gate}${inline}${approve}${steward}${redPause}${branchHealth}${rules}${r.settings.panelId ? `  panel ${r.settings.panelId}` : ""}${hook}`;
 		})
 		.join("\n");
 }
@@ -77,9 +132,9 @@ export function formatPanels(panels: Panel[]): string {
 			const member = (m: Panel["reviewers"][number]) =>
 				`    ${m.name}  ${m.provider}/${m.modelId}  effort ${m.reasoningEffort ?? "default"}  ` +
 				`${m.callable ? "" : "(key missing or broken)  "}` +
-				`${m.failure ? `(failed last ${m.failure.consecutiveFailures} rounds: ${oneLine(m.failure.reason)})  ` : ""}id ${m._id}${m.toolsSupported === false ? "  (model takes no repository tools)" : ""}`;
+				`${m.failure ? `(failed last ${m.failure.consecutiveFailures} rounds: ${oneLine(m.failure.reason)})  ` : ""}id ${m.id}${m.toolsSupported === false ? "  (model takes no repository tools)" : ""}`;
 			return [
-				`${p.name}${p.isDefault ? " (default)" : ""}  ${p.ready ? "ready" : "NOT READY"}  id ${p._id}`,
+				`${p.name}${p.isDefault ? " (default)" : ""}  ${p.ready ? "ready" : "NOT READY"}  id ${p.id}`,
 				"  Reviewers:",
 				...p.reviewers.map(member),
 				`  Orchestrator:${p.orchestrator ? `\n${member(p.orchestrator)}` : " none"}`,

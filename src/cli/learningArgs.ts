@@ -5,6 +5,7 @@
  *   codepanel learnings <owner/name>
  *   codepanel learn <owner/name> <text...> [--scope p] [--pr n] [--agent a]
  *   codepanel learning <owner/name> L3 up|down [--reason r] [--note n] [--pr n] [--agent a]
+ *   codepanel learning <owner/name> L3 observe|enforce [--pin|--unpin] [--note n]
  */
 import {
 	FEEDBACK_REASONS,
@@ -27,6 +28,14 @@ export type LearningCommand =
 			note?: string;
 			pr?: number;
 			agent?: string;
+	  }
+	| {
+			kind: "learningMode";
+			repo: string;
+			ref: string;
+			mode: "observe" | "enforce";
+			pin?: boolean;
+			reason?: string;
 	  };
 
 interface FlagReader {
@@ -51,8 +60,21 @@ function reasonFlag(r: FlagReader): FeedbackReason | undefined {
 function parseRating(repo: string, rest: string[], r: FlagReader): LearningCommand {
 	const [ref, word, ...extra] = rest;
 	if (!ref || !/^l[1-9]\d*$/i.test(ref)) throw new UsageError("expected a learning like L3");
+	if (word === "observe" || word === "enforce") {
+		noExtra(extra);
+		const pinned =
+			r.flag("pin") !== undefined ? true : r.flag("unpin") !== undefined ? false : undefined;
+		return {
+			kind: "learningMode",
+			repo,
+			ref: ref.toUpperCase(),
+			mode: word,
+			...(pinned === undefined ? {} : { pin: pinned }),
+			reason: r.flag("note") ?? r.flag("reason"),
+		};
+	}
 	const rating = word === "up" || word === "down" ? word : undefined;
-	if (!rating) throw new UsageError("expected up or down after the learning");
+	if (!rating) throw new UsageError("expected up, down, observe, or enforce after the learning");
 	noExtra(extra);
 	return {
 		kind: "learning",

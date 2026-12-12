@@ -31,6 +31,7 @@ import {
 import { formatSpend } from "@codepanel/client/money";
 import { REPLY_MAX_CHARS } from "@codepanel/client/sessionLiterals";
 import { type WaitRunResult, waitForRun } from "@codepanel/client/waitRun";
+import { problemLines } from "./problemText";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -177,7 +178,7 @@ export function parseRun(positionals: string[], r: FlagReader): RunCommand {
 			return { kind: `run.${verb}`, runId };
 		default:
 			throw new UsageError(
-				"expected run get, wait, answer, diff, stop, pause, resume, switch, checkpoints or rewind",
+				"expected run get, wait, answer, diff, stop, pause, resume, switch, message, recover, checkpoints or rewind",
 			);
 	}
 }
@@ -265,9 +266,9 @@ function detailText(d: RunDetail): string {
 				`  diff ${d.diff.branch}: ${d.diff.filesChanged} files, +${d.diff.insertions} -${d.diff.deletions}`,
 			]
 		: [];
-	return [head, ...waiting, ...diff, ...publishLines(d), ...agentLines(d), ...runnerLine(d)].join(
-		"\n",
-	);
+	const problem = r.problem ? problemLines(r.problem, "  ") : [];
+	const rest = [...publishLines(d), ...agentLines(d), ...runnerLine(d)];
+	return [head, ...problem, ...waiting, ...diff, ...rest].join("\n");
 }
 
 /** What the runner's publish step did: the pull request, the branch alone, or why nothing went up. */

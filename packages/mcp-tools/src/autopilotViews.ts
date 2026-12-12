@@ -1,7 +1,7 @@
 /**
  * The outputSchemas of the coding agent and connection tools, as zod
- * shapes, and their compact views. Each mirrors its Convex validator
- * (autopilot/agentView.ts, autopilot/connections.ts); the SDK checks every
+ * shapes, and their compact views. Each mirrors the API's agent or
+ * connector view; the SDK checks every
  * structuredContent against them (agentAppConformance.backend.test.ts), so
  * a response that drifts fails a test, not an agent.
  */
@@ -75,6 +75,10 @@ const toolPin = z.object({
 	name: z.string(),
 	hash: z.string().optional().describe("The pinned definition's SHA-256; with detail"),
 	readOnly: z.boolean(),
+	approval: z
+		.enum(["allow", "ask", "off"])
+		.optional()
+		.describe("allow: runs call it; ask: a run asks first; off: never offered"),
 });
 
 /** A connection as every write returns it, and as list_connections shows it with detail. */
@@ -97,6 +101,16 @@ export const connectionView = z.looseObject({
 		.describe(
 			"Who last added it: dashboard (the owner, signed in) or token. A stdio connection is started only when dashboard",
 		),
+	status: z
+		.enum(["connected", "needs_auth", "failed", "changed", "paused", "unchecked"])
+		.optional()
+		.describe("needs_auth, failed and changed each come with a nextAction"),
+	paused: z.boolean().optional(),
+	auth: z
+		.looseObject({ kind: z.enum(["none", "bearer", "headers", "oauth", "wag"]) })
+		.optional()
+		.describe("Which credential it sends; the value is never returned"),
+	nextAction: z.string().nullable().optional().describe("The call or step that fixes its status"),
 	createdAt: z.number().optional(),
 	updatedAt: z.number().optional(),
 });
@@ -111,12 +125,16 @@ const CONNECTION_COMPACT = [
 	"environment",
 	"agentIds",
 	"addedIn",
+	"status",
+	"paused",
+	"nextAction",
 ] as const satisfies readonly (keyof ConnectionFull)[];
 
 export function compactConnection(connection: ConnectionFull) {
 	return {
 		...pick(connection, CONNECTION_COMPACT),
-		tools: connection.tools.map(({ name, readOnly }) => ({ name, readOnly })),
+		auth: { kind: connection.auth.kind },
+		tools: connection.tools.map(({ name, readOnly, approval }) => ({ name, readOnly, approval })),
 	};
 }
 

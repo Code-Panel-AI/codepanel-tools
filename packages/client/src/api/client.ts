@@ -18,6 +18,15 @@ export type ApiAnswer<P extends keyof paths, M extends keyof paths[P]> = paths[P
 	? T
 	: never;
 
+/** What a route accepts as its JSON body, by path and method. */
+export type ApiBody<P extends keyof paths, M extends keyof paths[P]> = paths[P][M] extends {
+	requestBody?: infer R;
+}
+	? R extends { content: { "application/json": infer T } }
+		? T
+		: never
+	: never;
+
 export interface ApiClientOptions {
 	/** The site or API origin; the paths carry /api/v1. */
 	baseUrl: string;
@@ -39,6 +48,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 export class ApiCallError extends Error {
 	readonly status: number;
 	readonly code: string;
+	readonly reason: string | undefined;
 	readonly nextAction: string | undefined;
 
 	constructor(status: number, body: unknown) {
@@ -48,6 +58,7 @@ export class ApiCallError extends Error {
 		this.name = "ApiCallError";
 		this.status = status;
 		this.code = typeof fields.code === "string" ? fields.code : "internal";
+		this.reason = typeof fields.reason === "string" ? fields.reason : undefined;
 		this.nextAction = typeof fields.nextAction === "string" ? fields.nextAction : undefined;
 	}
 }

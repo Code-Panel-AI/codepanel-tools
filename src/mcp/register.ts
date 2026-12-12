@@ -7,6 +7,7 @@ import type { CodePanelClient } from "@codepanel/client/client";
 import { stdioWaitCap } from "@codepanel/client/waitMessages";
 import { toolArgs } from "@codepanel/mcp-tools/args";
 import type { LocalRunnerPort, ToolDef } from "@codepanel/mcp-tools/define";
+import { ALWAYS_LOAD, REVIEW_PROFILE_TOOLS } from "@codepanel/mcp-tools/profiles";
 import { runTool } from "@codepanel/mcp-tools/run";
 import { toolAnnotations } from "@codepanel/mcp-tools/shared";
 import { ALL_TOOLS, withAgentName } from "@codepanel/mcp-tools/tools";
@@ -40,6 +41,7 @@ export function registerTools(
 				inputSchema: toolArgs(def),
 				...(def.output ? { outputSchema: def.output } : {}),
 				annotations: toolAnnotations(def),
+				...(REVIEW_PROFILE_TOOLS.has(def.name) ? { _meta: ALWAYS_LOAD } : {}),
 			},
 			(args: Record<string, unknown>, extra) => {
 				const clientName = server.server.getClientVersion()?.name;

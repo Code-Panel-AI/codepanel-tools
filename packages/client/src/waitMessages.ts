@@ -7,12 +7,14 @@
  * `codepanel review --wait` / `--trigger`). Each message names the next
  * action in that surface's own words.
  */
+
 import type { ReviewStatus } from "./client";
+import { queuedFact } from "./steerFacts";
 
 export type WaitSurface = "mcp" | "cli";
 
 export {
-	isLongWaitClient,
+	CONNECTOR_WAIT_CAP_MS,
 	LONG_TOOL_WAIT_CAP_MS,
 	stdioWaitCap,
 	TOOL_WAIT_CAP_MS,
@@ -101,7 +103,7 @@ export function triggerCommand(target: Target, surface: WaitSurface = "mcp"): st
 function waitAgain(target: Target, surface: WaitSurface = "mcp"): string {
 	return surface === "cli"
 		? `rerun codepanel review ${target.repo}#${target.pr} --wait`
-		: "call wait_for_review again";
+		: "call wait again";
 }
 
 /** Why the wait stopped while a review was running (or about to run behind one). */
@@ -116,9 +118,12 @@ export function describeRunningTimeout(
 	if (queuedBehind) {
 		const inspect =
 			surface === "cli"
-				? `check that round with codepanel session ${last?.sessionId ?? "<id>"}`
-				: "check that round with get_session";
-		return `The triggered review had not started after ${seconds(waitedMs)}s: it is queued behind the round that was already running (session ${last?.sessionId ?? "unknown"}, last status ${last?.status ?? "unknown"}), which has not finished. ${capitalize(waitAgain(target, surface))}, or ${inspect}.`;
+				? `check that round with codepanel round ${last?.sessionId ?? "<id>"}`
+				: "check that round with get_round";
+		return `The triggered review had not started after ${seconds(waitedMs)}s: it is queued behind the round that was already running (round ${last?.sessionId ?? "unknown"}, last status ${last?.status ?? "unknown"}), which has not finished. ${capitalize(waitAgain(target, surface))}, or ${inspect}.`;
+	}
+	if (last?.queued && (!last.found || last.finished)) {
+		return `${queuedFact(last.queued)} ${capitalize(waitAgain(target, surface))}.`;
 	}
 	if (!last) {
 		return `No status came back from the server in ${seconds(waitedMs)}s, so it is not known whether a review is running. ${capitalize(waitAgain(target, surface))}.`;
@@ -176,6 +181,6 @@ export function describeNotStarted(
 	const next =
 		surface === "cli"
 			? `Pass --timeout ${seconds(graceMs)} or more to find out whether one starts, or trigger one with ${trigger}.`
-			: `Calls made one after another count together: after ${seconds(graceMs)}s with none started, wait_for_review answers no_review. Or trigger one with ${trigger}.`;
+			: `Calls made one after another count together: after ${seconds(graceMs)}s with none started, wait answers no_review. Or trigger one with ${trigger}.`;
 	return `No ${subject} is running: it has not started after ${seconds(waitedMs)}s (one can take up to ${seconds(graceMs)}s to appear after a push). ${exists} ${next}`;
 }

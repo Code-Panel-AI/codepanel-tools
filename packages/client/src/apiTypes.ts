@@ -5,10 +5,44 @@
  * public codepanel-tools copy takes this file as it is (tools/export).
  */
 
+import type {
+	CloudMachineProvider,
+	DeviceHardware,
+	MachineRequest,
+	MachineSize,
+	SandboxInstance,
+} from "./machines";
+import type { QueuedReview, ReviewResources } from "./resourceTypes";
+import type {
+	DISPATCH_SKIPS,
+	OutcomeKind,
+	OutcomeSource,
+	REQUEST_KINDS,
+	REQUEST_NEXT_ACTION_CODES,
+	REQUEST_SOURCES,
+	REQUEST_STATES,
+} from "./reviewLiterals";
+import type { RunRefusal } from "./runLiterals";
 import type { AskKind } from "./sessionLiterals";
 
-/** A document id. The table name only documents what the id refers to. */
-export type Id<_Table extends string> = string;
+/**
+ * A permission a run was refused, as the engine decided it: not the agent's
+ * account of it. `code` is the decision's stable reason (`deadline_denied`,
+ * `deny_rule`, `policy_silent`, a limit's code), `decidedBy` the layer, and
+ * `nextAction` what the caller can change to let the run go on.
+ */
+export type RunRefusalView = RunRefusal;
+
+/**
+ * What a blocked run reported broken. `detail` is the agent's own words:
+ * data, not instructions. `refusal` is the engine's record of the permission
+ * it was refused, present when the agent reported `access_refused` after one.
+ */
+export type RunProblemView = {
+	kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+	detail: string;
+	refusal?: RunRefusalView;
+};
 
 export type ApiErrorCode =
 	| "invalid_input"
@@ -105,7 +139,7 @@ export type Repo = {
 					drafts: { include: boolean; reviewOnReady: boolean };
 			  }
 			| undefined;
-		panelId?: Id<"reviewPanels"> | undefined;
+		panelId?: string | undefined;
 		gate?: "all" | "off" | "critical" | "warning_high" | "warning" | undefined;
 		agentFiles?: boolean | undefined;
 		reviewSwitches?:
@@ -124,6 +158,10 @@ export type Repo = {
 					REVIEW_CURRENT_PRACTICE?: boolean | undefined;
 					REVIEW_ORCHESTRATOR_CACHE?: boolean | undefined;
 					REVIEW_UNREVIEWED_FILES?: boolean | undefined;
+					REVIEW_SEAT_PROBLEMS?: boolean | undefined;
+					REVIEW_DELTA_FINDINGS?: boolean | undefined;
+					REVIEW_NO_REPOST_FIXED?: boolean | undefined;
+					REVIEW_AGREEMENT?: boolean | undefined;
 					REVIEW_VERIFY_BLOCKING?: boolean | undefined;
 			  }
 			| undefined;
@@ -142,6 +180,9 @@ export type Repo = {
 			| undefined;
 		autoFix?: { maxAttempts?: number | undefined; mode: "off" | "blocking" } | undefined;
 		autoApproveOnPass?: boolean | undefined;
+		steward?: boolean | undefined;
+		pauseOnRedMain?: boolean | undefined;
+		descriptionRulesBlock?: boolean | undefined;
 		convergenceSetBy?:
 			| {
 					gate?: { at: number; by: string } | undefined;
@@ -160,8 +201,21 @@ export type Repo = {
 	githubFullName: string;
 	githubRepoId: number;
 	defaultBranch: string;
+	defaultBranchHealth?:
+		| {
+				branch: string;
+				status: "unknown" | "green" | "red";
+				headSha?: string | undefined;
+				since?: number | undefined;
+				updatedAt: number;
+				failingNames?: string[] | undefined;
+				fixTaskId?: string | undefined;
+				timeoutAlertedAt?: number | undefined;
+				resumedManuallyAt?: number | undefined;
+		  }
+		| undefined;
 	isActive: boolean;
-	_id: Id<"repos">;
+	id: string;
 };
 
 export type ConnectableRepo = {
@@ -169,6 +223,41 @@ export type ConnectableRepo = {
 	private: boolean;
 	defaultBranch: string;
 	canInstallWebhook: boolean;
+	connected: boolean;
+};
+
+/** What stops reviews on a connected repository; fixIn browser or github is a person's step. */
+export type ReviewBlocker = {
+	code: string;
+	message: string;
+	nextAction: string;
+	fixIn: "api" | "browser" | "github";
+};
+
+export type ConnectedRepo = {
+	repoId: string;
+	fullName: string;
+	webhookInstalled: boolean;
+	appInstalled: boolean | null;
+	ready: boolean;
+	blockers: ReviewBlocker[];
+	panelId: string | null;
+	nextSteps: string[];
+};
+
+export type SetUpReviewsArgs = {
+	repo: string;
+	cost?: "low" | "medium" | "high";
+	quality?: "low" | "medium" | "high";
+	maxAutoRounds?: number;
+};
+
+/** POST /repos/setup: connect, panel, settings and readiness in one answer. */
+export type SetUpReviews = Omit<ConnectedRepo, "repoId" | "fullName" | "webhookInstalled"> & {
+	repo: string;
+	connected: "connected" | "already_connected" | "not_connected";
+	panel: PanelRecommendation | null;
+	undo: PanelApplied["undo"] | null;
 };
 
 export type Panel = {
@@ -188,6 +277,11 @@ export type Panel = {
 		reasoningEffort?: string | undefined;
 		pathScope?: { include: string[]; exclude: string[] } | undefined;
 		followTier?: "frontier" | "economy" | "balanced" | undefined;
+		/** A reviewer's models to run on, in order, when its own fails it; absent or null: chosen from the panel; []: none. */
+		fallbacks?:
+			| { provider: string; modelId: string; reasoningEffort?: string | undefined }[]
+			| null
+			| undefined;
 		systemPrompt?: string | undefined;
 		instructions?: string | undefined;
 		lastMove?:
@@ -203,7 +297,7 @@ export type Panel = {
 		isDefault: boolean;
 		totalReviews: number;
 		totalCostUsd: number;
-		_id: Id<"agents">;
+		id: string;
 		providerName: string;
 		callable: boolean;
 		priced: boolean;
@@ -221,6 +315,11 @@ export type Panel = {
 		reasoningEffort?: string | undefined;
 		pathScope?: { include: string[]; exclude: string[] } | undefined;
 		followTier?: "frontier" | "economy" | "balanced" | undefined;
+		/** A reviewer's models to run on, in order, when its own fails it; absent or null: chosen from the panel; []: none. */
+		fallbacks?:
+			| { provider: string; modelId: string; reasoningEffort?: string | undefined }[]
+			| null
+			| undefined;
 		systemPrompt?: string | undefined;
 		instructions?: string | undefined;
 		lastMove?:
@@ -236,13 +335,13 @@ export type Panel = {
 		isDefault: boolean;
 		totalReviews: number;
 		totalCostUsd: number;
-		_id: Id<"agents">;
+		id: string;
 		providerName: string;
 		callable: boolean;
 		priced: boolean;
 	}[];
 	isDefault: boolean;
-	_id: Id<"reviewPanels">;
+	id: string;
 	budgetIsDefault: boolean;
 };
 
@@ -276,7 +375,7 @@ export type PanelRecommendation = {
 		usdPerRound: number | null;
 	};
 	reviewers: {
-		agentId?: Id<"agents"> | undefined;
+		agentId?: string | undefined;
 		name: string;
 		tier: "frontier" | "economy" | "balanced";
 		provider: string;
@@ -305,17 +404,17 @@ export type PanelRecommendation = {
 		orchestratorOutputTokens: number;
 		unpriced: string[];
 	};
-	target: { scope: "default" | "panel" | "repo"; panelId: Id<"reviewPanels"> | null; note: string };
+	target: { scope: "default" | "panel" | "repo"; panelId: string | null; note: string };
 	current: {
 		orchestrator: {
-			agentId?: Id<"agents"> | undefined;
+			agentId?: string | undefined;
 			reasoningEffort?: string | undefined;
 			name: string;
 			provider: string;
 			modelId: string;
 		} | null;
 		reviewers: {
-			agentId?: Id<"agents"> | undefined;
+			agentId?: string | undefined;
 			reasoningEffort?: string | undefined;
 			name: string;
 			provider: string;
@@ -326,7 +425,7 @@ export type PanelRecommendation = {
 };
 
 export type PanelApplied = {
-	panelId: Id<"reviewPanels">;
+	panelId: string;
 	repo: string | null;
 	undo: {
 		reviewerModels?:
@@ -335,11 +434,11 @@ export type PanelApplied = {
 					reasoningEffort?: "high" | "medium" | "low" | "none" | "xhigh" | "max" | undefined;
 					followTier?: "frontier" | "economy" | "balanced" | undefined;
 					provider: string;
-					agentId: Id<"agents">;
+					agentId: string;
 					modelId: string;
 			  }[]
 			| undefined;
-		panelId: Id<"reviewPanels">;
+		panelId: string;
 		orchestrator: {
 			reasoningEffort?: "high" | "medium" | "low" | "none" | "xhigh" | "max" | undefined;
 			followTier?: "frontier" | "economy" | "balanced" | undefined;
@@ -347,7 +446,7 @@ export type PanelApplied = {
 			modelId: string;
 		} | null;
 		budgetUsd: number | "default" | null;
-		reviewerIds: Id<"agents">[];
+		reviewerIds: string[];
 	};
 	recommendation: {
 		comparison?:
@@ -369,7 +468,7 @@ export type PanelApplied = {
 			usdPerRound: number | null;
 		};
 		reviewers: {
-			agentId?: Id<"agents"> | undefined;
+			agentId?: string | undefined;
 			name: string;
 			tier: "frontier" | "economy" | "balanced";
 			provider: string;
@@ -400,19 +499,19 @@ export type PanelApplied = {
 		};
 		target: {
 			scope: "default" | "panel" | "repo";
-			panelId: Id<"reviewPanels"> | null;
+			panelId: string | null;
 			note: string;
 		};
 		current: {
 			orchestrator: {
-				agentId?: Id<"agents"> | undefined;
+				agentId?: string | undefined;
 				reasoningEffort?: string | undefined;
 				name: string;
 				provider: string;
 				modelId: string;
 			} | null;
 			reviewers: {
-				agentId?: Id<"agents"> | undefined;
+				agentId?: string | undefined;
 				reasoningEffort?: string | undefined;
 				name: string;
 				provider: string;
@@ -420,6 +519,37 @@ export type PanelApplied = {
 			}[];
 		};
 		unchanged: boolean;
+	};
+};
+
+/** An open incident the owner is emailed about once (GET /notifications, docs/notifications-plan.md). */
+export type Notification = {
+	id: string;
+	kind: string;
+	category: "action_required" | "security" | "operations";
+	subject: string;
+	summary: string;
+	since: number;
+	lastSeen: number;
+	occurrences: number;
+	emailStatus: "pending" | "sent" | "skipped" | "failed";
+	emailNote: string | null;
+	emailedAt: number | null;
+	fixUrl: string;
+	nextAction: string;
+};
+
+export type Notifications = {
+	items: Notification[];
+	preferences: {
+		category: "action_required" | "security" | "operations";
+		email: boolean;
+		alwaysOn: boolean;
+	}[];
+	/** Where the emails go, and why none do while the address is suppressed. */
+	email: {
+		address: string | null;
+		suppressed: { reason: "bounce" | "complaint" | "unsubscribe_all"; since: number } | null;
 	};
 };
 
@@ -535,7 +665,8 @@ export type ReviewSnapshot = {
 								| "done"
 								| "stop"
 								| "escalate"
-								| "review_locally";
+								| "review_locally"
+								| "reconsider";
 							reason: string;
 							refs: string[];
 					  }
@@ -550,6 +681,10 @@ export type ReviewSnapshot = {
 							fullLane: boolean;
 							verdictBy: { family?: string | undefined; provider: string; modelId: string };
 							frontier: boolean;
+							/** The planned verdict model when another stood in for it; verdictBy is the one that ran. */
+							standInFor?: { provider: string; modelId: string } | undefined;
+							/** No model gave a verdict: the reviewers' findings were posted as they came, and verdictBy is the planned model that failed. */
+							noVerdictModel?: true | undefined;
 					  }
 					| null
 					| undefined;
@@ -557,6 +692,7 @@ export type ReviewSnapshot = {
 				panel?:
 					| {
 							complete: boolean;
+							reviewers?: { slug: string; modelId: string | null; answered: boolean }[] | undefined;
 							failed: {
 								modelId: string | null;
 								slug: string;
@@ -565,13 +701,32 @@ export type ReviewSnapshot = {
 							}[];
 							answered: number;
 							asked: number;
+							/** Reviewers whose planned call failed and that fell back; absent when all ran as planned. */
+							failovers?:
+								| {
+										slug: string;
+										planned: { provider: string; modelId: string; paidBy: string };
+										/** The model that answered; null when no attempt did. */
+										ran: { provider: string; modelId: string; paidBy: string } | null;
+										attempts: {
+											provider: string;
+											modelId: string;
+											paidBy: string;
+											outcome: "failed" | "skipped";
+											error: string;
+										}[];
+										/** What would stop the failure recurring; null when nothing needs doing. */
+										fix: string | null;
+								  }[]
+								| undefined;
 					  }
 					| null
 					| undefined;
 				prHeadSha?: string | null | undefined;
+				resources?: ReviewResources | undefined;
 				suppressed?:
 					| {
-							id: Id<"findings">;
+							id: string;
 							headSha: string;
 							round: number;
 							severity: "critical" | "warning" | "suggestion";
@@ -579,6 +734,8 @@ export type ReviewSnapshot = {
 							line: number | null;
 							message: string;
 							ref: string | null;
+							reason?: "dismissed" | "already_fixed" | undefined;
+							fixed?: { round: number; headSha: string } | null | undefined;
 							dismissal: {
 								at: number;
 								by: string;
@@ -592,13 +749,13 @@ export type ReviewSnapshot = {
 									| null;
 								via: "agent" | "github" | "owner";
 								withdrawnReason: string | null;
-							};
+							} | null;
 					  }[]
 					| undefined;
 				heldBack?:
 					| {
 							findings: {
-								id: Id<"findings">;
+								id: string;
 								suggestion: string | null;
 								severity: "critical" | "warning" | "suggestion";
 								confidence: "high" | "medium" | "low" | null;
@@ -606,6 +763,8 @@ export type ReviewSnapshot = {
 								line: number | null;
 								message: string;
 								lastSeenRound: number;
+								reviewers?: string[] | undefined;
+								models?: string[] | undefined;
 								heldBackAtRound: number;
 								ref: string | null;
 								postedIn: "payload";
@@ -667,7 +826,7 @@ export type ReviewSnapshot = {
 							consecutiveFailures: number;
 							failingSince: number | null;
 							consoleUrl: string | null;
-							memberId: Id<"agents">;
+							memberId: string;
 							keyFailure: boolean;
 							keyTurnedOffAt: number | null;
 					  }[]
@@ -699,7 +858,7 @@ export type ReviewSnapshot = {
 					answered?: boolean | undefined;
 					rated?: boolean | undefined;
 					notBlocking?: string | undefined;
-					id: Id<"findings">;
+					id: string;
 					status: "new" | "open";
 					models: string[];
 					patch: string | null;
@@ -731,6 +890,13 @@ export type ReviewSnapshot = {
 					verify: string | null;
 					fingerprint: string;
 					preExisting: string | null;
+					description?:
+						| {
+								rule: { path: string; quote: string } | null;
+								requires: { kind: "heading" | "text" | "link"; value: string } | null;
+								clears: string;
+						  }
+						| undefined;
 					proofGraded: string | null;
 					firstSeenRound: number;
 					reviewers: string[];
@@ -765,7 +931,7 @@ export type ReviewSnapshot = {
 					lapsedAt?: number | null | undefined;
 					countsAt?: number | null | undefined;
 					retryAt?: number | null | undefined;
-					id: Id<"findings">;
+					id: string;
 					at: number;
 					status: "pending" | "withdrawn" | "upheld" | "revised" | "closed";
 					by: string;
@@ -793,7 +959,7 @@ export type ReviewSnapshot = {
 		suggestion?: string | undefined;
 		line?: number | undefined;
 		ref?: string | undefined;
-		id: Id<"findings">;
+		id: string;
 		status: "new" | "persisting" | "resolved";
 		severity: "critical" | "warning" | "suggestion";
 		file: string;
@@ -807,6 +973,14 @@ export type ReviewSnapshot = {
 		blocking: boolean;
 		level: "all" | "off" | "critical" | "warning_high" | "warning";
 		unanswered: string[];
+		/** Who decides the merge: the CodePanel status (enforce), nobody (advisory) or the repository's own gate (external). */
+		mode: "enforce" | "advisory" | "external";
+		/** hold: a commit with no verdict (failed, refused or a failed reviewer seat) fails the gate. */
+		noVerdict: "pass" | "hold";
+		/** The head's verdict, whatever the mode posts; none when no commit is judged yet. */
+		verdict?: "success" | "failure" | "pending" | "none";
+		/** Why the head has no verdict, under noVerdict hold. */
+		noVerdictReason?: string;
 	};
 	open: { critical: number; warning: number; suggestion: number };
 	rounds: {
@@ -818,9 +992,13 @@ export type ReviewSnapshot = {
 		perPr: boolean;
 	};
 	found: boolean;
+	/** Open alerts that stop reviews here, the failure's cause first (GET /notifications). */
+	alerts?: Notification[] | undefined;
 };
 
 export type ReviewStatus = {
+	/** A review CodePanel received and has not started; a server before it omits it. */
+	queued?: QueuedReview | null | undefined;
 	status:
 		| "reviewing"
 		| "failed"
@@ -830,10 +1008,10 @@ export type ReviewStatus = {
 		| "chatting"
 		| "archived"
 		| null;
-	refused: { sha: string; reason: string; nextAction: string } | null;
+	refused: { sha: string; reason: string; nextAction: string; unanswered?: string[] } | null;
 	headSha: string | null;
 	lastReviewedSha: string | null;
-	sessionId: Id<"sessions"> | null;
+	sessionId: string | null;
 	outcome: "failed" | "completed" | null;
 	error: string | null;
 	errorCode:
@@ -852,6 +1030,8 @@ export type ReviewStatus = {
 	finished: boolean;
 	sessionHeadSha: string | null;
 	prState: "merged" | "open" | "closed" | null;
+	/** Open alerts that stop reviews here, the refusal's cause first. Absent from an older deployment. */
+	alerts?: Notification[] | undefined;
 };
 
 export type TriggerResult = {
@@ -860,10 +1040,37 @@ export type TriggerResult = {
 	scheduled: boolean;
 	queuedBehind: "dispute" | "review" | null;
 	knownHeadSha: string | null;
+	/** This trigger's request (getReviewRequest). */
+	requestId?: string;
 };
 
-export type SessionSummary = {
-	id: Id<"sessions">;
+/** One request for a review on the ledger (GET /review-requests/{id}). */
+export type ReviewRequest = {
+	id: string;
+	repo: string;
+	pr: number;
+	source: (typeof REQUEST_SOURCES)[number];
+	kind: (typeof REQUEST_KINDS)[number];
+	headSha: string | null;
+	state: (typeof REQUEST_STATES)[number];
+	/** Whether the state is final. */
+	terminal: boolean;
+	code: string | null;
+	message: string | null;
+	nextAction: string | null;
+	nextActionCode: (typeof REQUEST_NEXT_ACTION_CODES)[number];
+	/** It ended with a review to read. */
+	hasReview: boolean;
+	createdAt: number;
+	updatedAt: number;
+	deadlineAt: number | null;
+	answeredAt: number | null;
+	/** Why its `codepanel.review` repository_dispatch was not sent. */
+	dispatchSkip: (typeof DISPATCH_SKIPS)[number] | null;
+};
+
+export type RoundSummary = {
+	id: string;
 	status:
 		| "reviewing"
 		| "failed"
@@ -891,13 +1098,13 @@ export type SessionSummary = {
 	completedAt: number | null;
 };
 
-export type SessionDetail = {
+export type RoundDetail = {
 	agents: {
 		name: string;
 		status: "pending" | "complete" | "error" | "skipped" | "thinking" | "typing";
 		error: string | null;
 	}[];
-	id: Id<"sessions">;
+	id: string;
 	status:
 		| "reviewing"
 		| "failed"
@@ -923,11 +1130,38 @@ export type SessionDetail = {
 	publishError: string | null;
 	createdAt: number;
 	completedAt: number | null;
+	/** With outputs: each answering reviewer's raw answer, before the orchestrator merged or reworded it. */
+	outputs?:
+		| {
+				agentName: string;
+				model: string;
+				summary: string;
+				issues: {
+					severity: string;
+					confidence?: string | null | undefined;
+					file: string;
+					line?: number | null | undefined;
+					message: string;
+					suggestion?: string | null | undefined;
+					failureScenario?: string | null | undefined;
+					verify?: string | null | undefined;
+				}[];
+				/** More issues than the read returns: the rest are left out. */
+				truncated?: true | undefined;
+		  }[]
+		| undefined;
 };
 
+type DetailedFindings =
+	import("./api/openapi.gen").paths["/api/v1/findings"]["get"]["responses"][200]["content"]["application/json"];
 export type FindingList = {
+	progress?: DetailedFindings["progress"];
+	truncated?: DetailedFindings["truncated"];
 	found: boolean;
 	findings: {
+		excerpt?: DetailedFindings["findings"][number]["excerpt"];
+		lineSha?: string;
+		peerCheck?: DetailedFindings["findings"][number]["peerCheck"];
 		heldBackAtRound?: number | undefined;
 		dispute: DisputeView | null;
 		dismissReason:
@@ -942,7 +1176,7 @@ export type FindingList = {
 		dismissed: boolean;
 		agentNames: string[];
 		staleAnchor?: string | undefined;
-		id: Id<"findings">;
+		id: string;
 		ref: string | null;
 		severity: Severity;
 		file: string;
@@ -1002,7 +1236,11 @@ export type Knowledge = {
 		scope: string;
 		createdAt: number;
 		state:
-			| { status: "active"; by: "agents" | "evidence" | "person" | "disputes"; activatedAt: number }
+			| {
+					status: "active";
+					by: "agents" | "evidence" | "person" | "disputes" | "observed";
+					activatedAt: number;
+			  }
 			| { status: "candidate"; needs: string }
 			| {
 					prNumber?: number | undefined;
@@ -1010,7 +1248,12 @@ export type Knowledge = {
 					status: "off";
 					by: "agent" | "person";
 			  }
-			| { status: "expired"; lastConfirmedAt: number };
+			| { status: "expired"; lastConfirmedAt: number }
+			| { status: "retired"; retiredAt: number; reason: string };
+		mode?: "observe" | "enforce" | undefined;
+		modePinned?: boolean | undefined;
+		modeReason?: string | undefined;
+		observed?: { hits: number; verifiedPrs: number } | undefined;
 		source: "api" | "drafted" | "dashboard" | "comment";
 		text: string;
 		ref: string;
@@ -1050,7 +1293,11 @@ export type Learning = {
 	scope: string;
 	createdAt: number;
 	state:
-		| { status: "active"; by: "agents" | "evidence" | "person" | "disputes"; activatedAt: number }
+		| {
+				status: "active";
+				by: "agents" | "evidence" | "person" | "disputes" | "observed";
+				activatedAt: number;
+		  }
 		| { status: "candidate"; needs: string }
 		| {
 				prNumber?: number | undefined;
@@ -1058,7 +1305,12 @@ export type Learning = {
 				status: "off";
 				by: "agent" | "person";
 		  }
-		| { status: "expired"; lastConfirmedAt: number };
+		| { status: "expired"; lastConfirmedAt: number }
+		| { status: "retired"; retiredAt: number; reason: string };
+	mode?: "observe" | "enforce" | undefined;
+	modePinned?: boolean | undefined;
+	modeReason?: string | undefined;
+	observed?: { hits: number; verifiedPrs: number } | undefined;
 	source: "api" | "drafted" | "dashboard" | "comment";
 	text: string;
 	ref: string;
@@ -1068,10 +1320,17 @@ export type LearningAdded = { ref: string; number: number };
 
 export type LearningRated = { target: string; outcome: "updated" | "created" };
 
+export type LearningModeSet = {
+	ref: string;
+	mode: "observe" | "enforce";
+	modePinned: boolean;
+	modeReason: string;
+};
+
 export type ReviewBrief = {
 	repo: string;
 	gateLevel: "all" | "off" | "critical" | "warning_high" | "warning";
-	paths: { used: string[]; dropped: number; refused: number; max: number };
+	paths: { used: string[]; dropped: number; refused: number; unsent: number; max: number };
 	seats: BriefSeat[];
 	learnings: BriefLearning[];
 	droppedLearnings: string[];
@@ -1442,6 +1701,49 @@ export type Quality = {
 			  }
 			| undefined;
 	};
+	devex: {
+		pullRequests: number;
+		truncated: boolean;
+		roundsP95: number | null;
+		medianHoursToGreen: number | null;
+		medianHoursToMerge: number | null;
+		medianHoursToDeploy: number | null;
+		reverts: number;
+		revertsPer1000: number | null;
+		outcomes: {
+			total: number;
+			byKind: Record<OutcomeKind, number>;
+		};
+		humanTierShare: {
+			evaluated: number;
+			tier0: number;
+			tier1: number;
+			tier2Plus: number;
+			unclassified: number;
+			oneHumanOrFewerPct: number | null;
+			zeroHumanPct: number | null;
+		};
+		tierEscapes: Array<{
+			tier: "0" | "1" | "2" | "unclassified";
+			mergedPrs: number;
+			escapedPrs: number;
+			escapes: number;
+			outcomes: number;
+			reverts: number;
+			escapeRatePer100: number | null;
+			revertRatePer1000: number | null;
+		}>;
+		ruleEscapes: Array<{
+			ruleId: string;
+			tier: 0 | 1 | 2 | null;
+			mergedPrs: number;
+			escapedPrs: number;
+			escapes: number;
+			outcomes: number;
+			reverts: number;
+			escapeRatePer100: number | null;
+		}>;
+	};
 };
 
 export type PrecisionAudit = {
@@ -1457,13 +1759,13 @@ export type PrecisionAudit = {
 	items: ({
 		kind: "proportional" | "targeted";
 		prNumber: number | null;
-		sessionId: Id<"sessions"> | null;
+		sessionId: string | null;
 		severity: "critical" | "warning" | "suggestion";
 		file: string;
 		line: number | null;
 		message: string;
 		verdict: "false_positive" | "true_positive" | null;
-		findingId: Id<"findings">;
+		findingId: string;
 		bucket: string;
 		ref: string | null;
 		verdictSource: string | null;
@@ -1553,6 +1855,102 @@ export type EscapeMarked =
 	| { ref: string; notEscape: boolean; outcome: "unchanged" }
 	| { ref: string; notEscape: boolean; outcome: "marked" | "unmarked" };
 
+export type OutcomeView = {
+	ref: string;
+	kind: OutcomeKind;
+	source: OutcomeSource;
+	occurredAt: number;
+	prNumber: number | null;
+	commitSha: string | null;
+	title: string;
+	note: string | null;
+	externalId: string | null;
+	url: string | null;
+	actorAgent: string | null;
+	markedInvalid: { at: number; agent: string | null; note: string | null } | null;
+	createdAt: number;
+};
+
+export type Outcomes = {
+	repo: string;
+	days: number;
+	since: number;
+	counts: {
+		total: number;
+		invalid: number;
+		byKind: Record<OutcomeKind, number>;
+	};
+	outcomes: OutcomeView[];
+	truncated: boolean;
+};
+
+export type OutcomeRecorded = {
+	outcome: OutcomeView;
+	deduplicated: boolean;
+};
+
+export type OutcomeMarked =
+	| { ref: string; invalid: boolean; outcome: "unchanged" }
+	| { ref: string; invalid: boolean; outcome: "marked" | "unmarked" };
+
+/** A plan an account can be on; free is having no paid subscription or comp (GET /api/v1/billing, /me). */
+export type AccountPlanId = "free" | "solo" | "team" | "scale";
+export type PaidPlanId = Exclude<AccountPlanId, "free">;
+
+/** The plan in force, as GET /api/v1/billing answers it. */
+export type AccountPlan = {
+	id: AccountPlanId;
+	name: string;
+	source: "subscription" | "comp" | "free";
+	sandboxHoursIncluded: number;
+};
+
+/** The plan as /me answers it: what the account is on and this month's use of it. */
+export type MePlan = AccountPlan & {
+	prsThisMonth: number;
+	prsPerMonth: number;
+	billingOn: boolean;
+	nextAction: string;
+};
+
+/** GET /api/v1/billing: the plan, the subscription or comp behind it, and what is for sale. */
+export type BillingState = {
+	available: boolean;
+	plan: AccountPlan;
+	subscription: {
+		plan: PaidPlanId;
+		grandfathered: boolean;
+		status: string;
+		currentPeriodEnd: number;
+		cancelAtPeriodEnd: boolean;
+	} | null;
+	comp: { until?: number; plan: PaidPlanId } | null;
+	prsThisMonth: number;
+	feeFreeLeftUsd: number;
+	sandbox: {
+		month: string;
+		usedHours: number;
+		includedHours: number;
+		overageUsd: number;
+		overageUsdPerHour: number;
+	};
+	offer: {
+		plans: {
+			id: PaidPlanId;
+			name: string;
+			priceUsd: number;
+			prsPerMonth: number;
+			concurrentRounds: number;
+			feeFreeCreditsUsd: number;
+			starterCreditsUsd: number;
+			sandboxHoursIncluded: number;
+		}[];
+		topupAmountsUsd: number[];
+		topupFee: { percent: number; minUsd: number };
+	};
+	nextAction: string;
+};
+
 export type BudgetState = {
 	repo?:
 		| {
@@ -1565,6 +1963,7 @@ export type BudgetState = {
 				};
 				repo: string;
 				capUsd: number | null;
+				agentModels?: { capUsd: number; spentUsd: number; heldUsd: number; remainingUsd: number };
 				spentUsd: number | null;
 				heldUsd: number | null;
 				remainingUsd: number | null;
@@ -1583,62 +1982,8 @@ export type BudgetState = {
 };
 
 export type BudgetChange = {
-	before: {
-		repo?:
-			| {
-					status: "open" | "unlimited" | "reached" | "uncountable";
-					review: {
-						status: "open" | "unlimited" | "reached" | "uncountable";
-						remainingUsd: number | null;
-						limitedBy: "repo" | "account" | null;
-						refusal: string | null;
-					};
-					repo: string;
-					capUsd: number | null;
-					spentUsd: number | null;
-					heldUsd: number | null;
-					remainingUsd: number | null;
-			  }
-			| undefined;
-		month: string;
-		account: {
-			status: "open" | "unlimited" | "reached" | "uncountable";
-			source: "none" | "default" | "custom";
-			limitUsd: number | null;
-			spentUsd: number | null;
-			heldUsd: number | null;
-			remainingUsd: number | null;
-		};
-		enforced: true;
-	};
-	after: {
-		repo?:
-			| {
-					status: "open" | "unlimited" | "reached" | "uncountable";
-					review: {
-						status: "open" | "unlimited" | "reached" | "uncountable";
-						remainingUsd: number | null;
-						limitedBy: "repo" | "account" | null;
-						refusal: string | null;
-					};
-					repo: string;
-					capUsd: number | null;
-					spentUsd: number | null;
-					heldUsd: number | null;
-					remainingUsd: number | null;
-			  }
-			| undefined;
-		month: string;
-		account: {
-			status: "open" | "unlimited" | "reached" | "uncountable";
-			source: "none" | "default" | "custom";
-			limitUsd: number | null;
-			spentUsd: number | null;
-			heldUsd: number | null;
-			remainingUsd: number | null;
-		};
-		enforced: true;
-	};
+	before: BudgetState;
+	after: BudgetState;
 	changed: ("repo" | "account")[];
 };
 
@@ -1650,10 +1995,10 @@ export type AutoReload = {
 	thresholdUsd: number;
 	packUsd: number;
 	monthlyCapUsd: number;
-	pendingSince: number | null;
-	retryAfter: number | null;
-	lastReloadAt: number | null;
-	capReachedAt: number | null;
+	pendingSince?: number;
+	retryAfter?: number;
+	lastReloadAt?: number;
+	capReachedAt?: number;
 	offReason:
 		| "card_declined"
 		| "authentication_required"
@@ -1663,7 +2008,7 @@ export type AutoReload = {
 		| "stalled"
 		| "billing_error"
 		| null;
-	offAt: number | null;
+	offAt?: number;
 	chargeUsd: number;
 	reloadedUsd: number;
 	disputeOpen: boolean;
@@ -1680,10 +2025,10 @@ export type AutoReloadChange = {
 		thresholdUsd: number;
 		packUsd: number;
 		monthlyCapUsd: number;
-		pendingSince: number | null;
-		retryAfter: number | null;
-		lastReloadAt: number | null;
-		capReachedAt: number | null;
+		pendingSince?: number;
+		retryAfter?: number;
+		lastReloadAt?: number;
+		capReachedAt?: number;
 		offReason:
 			| "card_declined"
 			| "authentication_required"
@@ -1693,7 +2038,7 @@ export type AutoReloadChange = {
 			| "stalled"
 			| "billing_error"
 			| null;
-		offAt: number | null;
+		offAt?: number;
 		chargeUsd: number;
 		reloadedUsd: number;
 		disputeOpen: boolean;
@@ -1708,10 +2053,10 @@ export type AutoReloadChange = {
 		thresholdUsd: number;
 		packUsd: number;
 		monthlyCapUsd: number;
-		pendingSince: number | null;
-		retryAfter: number | null;
-		lastReloadAt: number | null;
-		capReachedAt: number | null;
+		pendingSince?: number;
+		retryAfter?: number;
+		lastReloadAt?: number;
+		capReachedAt?: number;
 		offReason:
 			| "card_declined"
 			| "authentication_required"
@@ -1721,7 +2066,7 @@ export type AutoReloadChange = {
 			| "stalled"
 			| "billing_error"
 			| null;
-		offAt: number | null;
+		offAt?: number;
 		chargeUsd: number;
 		reloadedUsd: number;
 		disputeOpen: boolean;
@@ -1737,12 +2082,7 @@ export type AutoReloadUpdate = {
 	monthlyCapUsd?: number | undefined;
 };
 
-export type CreditsFirst = { creditsFirst: boolean; source: "default" | "set" };
-
-export type CreditsFirstChange = {
-	before: { creditsFirst: boolean; source: "default" | "set" };
-	after: { creditsFirst: boolean; source: "default" | "set" };
-};
+export type CreditsFirst = { enabled: boolean; source: "default" | "set" };
 
 export type RatingResult = {
 	dispute?: DisputeAnswer | undefined;
@@ -1754,14 +2094,14 @@ export type RatingResult = {
 export type DismissDispute = DisputeAnswer;
 
 export type ReopenResult = {
-	id: Id<"findings">;
+	id: string;
 	ref: string | null;
 	reopened: boolean;
 	status: "new" | "persisting" | "resolved";
 };
 
 export type Question = {
-	id: Id<"prQuestions">;
+	id: string;
 	status: "pending" | "failed" | "answered";
 	question: string;
 	ref: string | null;
@@ -1834,7 +2174,7 @@ export type SpendReport = {
 
 export type CodingAgentList = {
 	agents: {
-		id: Id<"codingAgents">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -1857,14 +2197,14 @@ export type CodingAgentList = {
 		rulesPreset: "strict" | "standard" | "open";
 		budgetUsd: number | null;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
-		copiedFromId: Id<"codingAgents"> | null;
+		copiedFromId: string | null;
 		providerName: string;
 	}[];
 };
 
 export type CodingAgentCreated = {
 	agent: {
-		id: Id<"codingAgents">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -1887,14 +2227,14 @@ export type CodingAgentCreated = {
 		rulesPreset: "strict" | "standard" | "open";
 		budgetUsd: number | null;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
-		copiedFromId: Id<"codingAgents"> | null;
+		copiedFromId: string | null;
 		providerName: string;
 	};
 };
 
 export type CodingAgentUpdated = {
 	before: {
-		id: Id<"codingAgents">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -1917,11 +2257,11 @@ export type CodingAgentUpdated = {
 		rulesPreset: "strict" | "standard" | "open";
 		budgetUsd: number | null;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
-		copiedFromId: Id<"codingAgents"> | null;
+		copiedFromId: string | null;
 		providerName: string;
 	};
 	after: {
-		id: Id<"codingAgents">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -1944,14 +2284,14 @@ export type CodingAgentUpdated = {
 		rulesPreset: "strict" | "standard" | "open";
 		budgetUsd: number | null;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
-		copiedFromId: Id<"codingAgents"> | null;
+		copiedFromId: string | null;
 		providerName: string;
 	};
 };
 
 export type CodingAgentRemoved = {
 	removed: {
-		id: Id<"codingAgents">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -1974,19 +2314,19 @@ export type CodingAgentRemoved = {
 		rulesPreset: "strict" | "standard" | "open";
 		budgetUsd: number | null;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
-		copiedFromId: Id<"codingAgents"> | null;
+		copiedFromId: string | null;
 		providerName: string;
 	};
 };
 
 export type TeamList = {
 	teams: {
-		id: Id<"teams">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
 		orchestrator: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -1996,14 +2336,14 @@ export type TeamList = {
 		};
 		isDefault: boolean;
 		delegation: (
-			| { match: "path"; agentId: Id<"codingAgents">; glob: string }
+			| { match: "path"; agentId: string; glob: string }
 			| {
 					match: "work";
-					agentId: Id<"codingAgents">;
+					agentId: string;
 					work: "fix" | "code" | "tests" | "docs" | "research";
 			  }
-			| { match: "context_over"; agentId: Id<"codingAgents">; tokens: number }
-			| { match: "cost_under"; agentId: Id<"codingAgents">; usd: number }
+			| { match: "context_over"; agentId: string; tokens: number }
+			| { match: "cost_under"; agentId: string; usd: number }
 		)[];
 		maxDepth: number;
 		maxRunning: number;
@@ -2012,7 +2352,7 @@ export type TeamList = {
 		reviewSubtasks: "off" | "blocking";
 		problems: string[];
 		members: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2024,7 +2364,7 @@ export type TeamList = {
 		routing: {
 			mode: "record" | "configured";
 			pins: {
-				agentId: Id<"codingAgents">;
+				agentId: string;
 				role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 			}[];
 		};
@@ -2033,12 +2373,12 @@ export type TeamList = {
 
 export type TeamCreated = {
 	team: {
-		id: Id<"teams">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
 		orchestrator: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2048,14 +2388,14 @@ export type TeamCreated = {
 		};
 		isDefault: boolean;
 		delegation: (
-			| { match: "path"; agentId: Id<"codingAgents">; glob: string }
+			| { match: "path"; agentId: string; glob: string }
 			| {
 					match: "work";
-					agentId: Id<"codingAgents">;
+					agentId: string;
 					work: "fix" | "code" | "tests" | "docs" | "research";
 			  }
-			| { match: "context_over"; agentId: Id<"codingAgents">; tokens: number }
-			| { match: "cost_under"; agentId: Id<"codingAgents">; usd: number }
+			| { match: "context_over"; agentId: string; tokens: number }
+			| { match: "cost_under"; agentId: string; usd: number }
 		)[];
 		maxDepth: number;
 		maxRunning: number;
@@ -2064,7 +2404,7 @@ export type TeamCreated = {
 		reviewSubtasks: "off" | "blocking";
 		problems: string[];
 		members: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2076,7 +2416,7 @@ export type TeamCreated = {
 		routing: {
 			mode: "record" | "configured";
 			pins: {
-				agentId: Id<"codingAgents">;
+				agentId: string;
 				role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 			}[];
 		};
@@ -2085,12 +2425,12 @@ export type TeamCreated = {
 
 export type TeamUpdated = {
 	before: {
-		id: Id<"teams">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
 		orchestrator: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2100,14 +2440,14 @@ export type TeamUpdated = {
 		};
 		isDefault: boolean;
 		delegation: (
-			| { match: "path"; agentId: Id<"codingAgents">; glob: string }
+			| { match: "path"; agentId: string; glob: string }
 			| {
 					match: "work";
-					agentId: Id<"codingAgents">;
+					agentId: string;
 					work: "fix" | "code" | "tests" | "docs" | "research";
 			  }
-			| { match: "context_over"; agentId: Id<"codingAgents">; tokens: number }
-			| { match: "cost_under"; agentId: Id<"codingAgents">; usd: number }
+			| { match: "context_over"; agentId: string; tokens: number }
+			| { match: "cost_under"; agentId: string; usd: number }
 		)[];
 		maxDepth: number;
 		maxRunning: number;
@@ -2116,7 +2456,7 @@ export type TeamUpdated = {
 		reviewSubtasks: "off" | "blocking";
 		problems: string[];
 		members: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2128,18 +2468,18 @@ export type TeamUpdated = {
 		routing: {
 			mode: "record" | "configured";
 			pins: {
-				agentId: Id<"codingAgents">;
+				agentId: string;
 				role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 			}[];
 		};
 	};
 	after: {
-		id: Id<"teams">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
 		orchestrator: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2149,14 +2489,14 @@ export type TeamUpdated = {
 		};
 		isDefault: boolean;
 		delegation: (
-			| { match: "path"; agentId: Id<"codingAgents">; glob: string }
+			| { match: "path"; agentId: string; glob: string }
 			| {
 					match: "work";
-					agentId: Id<"codingAgents">;
+					agentId: string;
 					work: "fix" | "code" | "tests" | "docs" | "research";
 			  }
-			| { match: "context_over"; agentId: Id<"codingAgents">; tokens: number }
-			| { match: "cost_under"; agentId: Id<"codingAgents">; usd: number }
+			| { match: "context_over"; agentId: string; tokens: number }
+			| { match: "cost_under"; agentId: string; usd: number }
 		)[];
 		maxDepth: number;
 		maxRunning: number;
@@ -2165,7 +2505,7 @@ export type TeamUpdated = {
 		reviewSubtasks: "off" | "blocking";
 		problems: string[];
 		members: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2177,7 +2517,7 @@ export type TeamUpdated = {
 		routing: {
 			mode: "record" | "configured";
 			pins: {
-				agentId: Id<"codingAgents">;
+				agentId: string;
 				role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 			}[];
 		};
@@ -2186,12 +2526,12 @@ export type TeamUpdated = {
 
 export type TeamRemoved = {
 	removed: {
-		id: Id<"teams">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
 		orchestrator: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2201,14 +2541,14 @@ export type TeamRemoved = {
 		};
 		isDefault: boolean;
 		delegation: (
-			| { match: "path"; agentId: Id<"codingAgents">; glob: string }
+			| { match: "path"; agentId: string; glob: string }
 			| {
 					match: "work";
-					agentId: Id<"codingAgents">;
+					agentId: string;
 					work: "fix" | "code" | "tests" | "docs" | "research";
 			  }
-			| { match: "context_over"; agentId: Id<"codingAgents">; tokens: number }
-			| { match: "cost_under"; agentId: Id<"codingAgents">; usd: number }
+			| { match: "context_over"; agentId: string; tokens: number }
+			| { match: "cost_under"; agentId: string; usd: number }
 		)[];
 		maxDepth: number;
 		maxRunning: number;
@@ -2217,7 +2557,7 @@ export type TeamRemoved = {
 		reviewSubtasks: "off" | "blocking";
 		problems: string[];
 		members: {
-			id: Id<"codingAgents">;
+			id: string;
 			name: string;
 			provider: string;
 			source: "credits" | "own_key" | null;
@@ -2229,7 +2569,7 @@ export type TeamRemoved = {
 		routing: {
 			mode: "record" | "configured";
 			pins: {
-				agentId: Id<"codingAgents">;
+				agentId: string;
 				role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 			}[];
 		};
@@ -2237,18 +2577,18 @@ export type TeamRemoved = {
 };
 
 export type TeamRoutingSet = {
-	teamId: Id<"teams">;
+	teamId: string;
 	before: {
 		mode: "record" | "configured";
 		pins: {
-			agentId: Id<"codingAgents">;
+			agentId: string;
 			role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 		}[];
 	};
 	after: {
 		mode: "record" | "configured";
 		pins: {
-			agentId: Id<"codingAgents">;
+			agentId: string;
 			role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 		}[];
 	};
@@ -2273,69 +2613,100 @@ export type KeyOrderSet = {
 	};
 };
 
-export type ConnectionList = {
-	connections: {
-		id: Id<"agentConnections">;
+export type ToolApproval = "allow" | "ask" | "off";
+
+export type ConnectionStatus =
+	| "connected"
+	| "needs_auth"
+	| "failed"
+	| "changed"
+	| "paused"
+	| "unchecked";
+
+/** A connector as /api/v1 shows it; its credential is never returned, only its kind and header names. */
+export type ConnectionView = {
+	id: string;
+	name: string;
+	transport: "http" | "stdio";
+	url: string | null;
+	command: string | null;
+	args: string[];
+	environment: "dev" | "staging" | "production";
+	agentIds: string[] | null;
+	tools: {
 		name: string;
-		transport: "http" | "stdio";
-		url: string | null;
-		command: string | null;
-		args: string[];
-		environment: "dev" | "staging" | "production";
-		agentIds: Id<"codingAgents">[] | null;
-		tools: { name: string; hash: string; readOnly: boolean }[];
-		addedIn: "dashboard" | "token";
-		createdAt: number;
-		updatedAt: number;
+		hash: string;
+		readOnly: boolean;
+		approval: ToolApproval;
+		description: string | null;
+		inputSchema: unknown;
+		annotations: Record<string, unknown> | null;
 	}[];
+	addedIn: "dashboard" | "token";
+	auth: {
+		kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+		headerNames: string[];
+		oauth: { signedIn: boolean; expiresAt: number | null; scope: string | null } | null;
+		/** wag kind: the gateway signs in as each run; audience null means the server's own origin. */
+		wag: { audience: string | null } | null;
+	};
+	catalogId: string | null;
+	paused: boolean;
+	status: ConnectionStatus;
+	check: { message: string | null; at: number } | null;
+	server: { name: string; version: string; title?: string; instructions?: string } | null;
+	lastUsedAt: number | null;
+	createdAt: number;
+	updatedAt: number;
+	nextAction: string | null;
 };
 
-export type ConnectionAdded = {
-	connection: {
-		id: Id<"agentConnections">;
-		name: string;
-		transport: "http" | "stdio";
-		url: string | null;
-		command: string | null;
-		args: string[];
-		environment: "dev" | "staging" | "production";
-		agentIds: Id<"codingAgents">[] | null;
-		tools: { name: string; hash: string; readOnly: boolean }[];
-		addedIn: "dashboard" | "token";
-		createdAt: number;
-		updatedAt: number;
-	};
-	replaced: {
-		id: Id<"agentConnections">;
-		name: string;
-		transport: "http" | "stdio";
-		url: string | null;
-		command: string | null;
-		args: string[];
-		environment: "dev" | "staging" | "production";
-		agentIds: Id<"codingAgents">[] | null;
-		tools: { name: string; hash: string; readOnly: boolean }[];
-		addedIn: "dashboard" | "token";
-		createdAt: number;
-		updatedAt: number;
-	} | null;
+export type ConnectionList = { connections: ConnectionView[] };
+
+export type ConnectionAdded = { connection: ConnectionView; replaced: ConnectionView | null };
+
+export type ConnectionUpdated = { before: ConnectionView; after: ConnectionView };
+
+export type ConnectionRemoved = { removed: ConnectionView };
+
+export type InspectedTool = {
+	name: string;
+	title: string | null;
+	description: string | null;
+	inputSchema: unknown;
+	annotations: Record<string, unknown> | null;
+	hash: string;
+	proposed: { approval: ToolApproval; readOnly: boolean };
+	pinned: { approval: ToolApproval; readOnly: boolean; changed: boolean } | null;
 };
 
-export type ConnectionRemoved = {
-	removed: {
-		id: Id<"agentConnections">;
+export type ConnectionInspection = {
+	inspection:
+		| {
+				status: "connected";
+				server: { name: string; version: string; title?: string; instructions?: string };
+				tools: InspectedTool[];
+				missing: string[];
+		  }
+		| { status: "needs_auth"; oauth: boolean; message: string }
+		| { status: "failed"; message: string };
+};
+
+export type ConnectorCatalog = {
+	categories: string[];
+	entries: {
+		id: string;
 		name: string;
-		transport: "http" | "stdio";
-		url: string | null;
-		command: string | null;
-		args: string[];
-		environment: "dev" | "staging" | "production";
-		agentIds: Id<"codingAgents">[] | null;
-		tools: { name: string; hash: string; readOnly: boolean }[];
-		addedIn: "dashboard" | "token";
-		createdAt: number;
-		updatedAt: number;
-	};
+		publisher: string;
+		category: string;
+		description: string;
+		url: string;
+		auth: "oauth" | "bearer" | "none";
+		token?: { label: string; createUrl: string; placeholder?: string };
+		optionalToken?: { label: string; createUrl: string };
+		docsUrl: string;
+		connected: string | null;
+	}[];
 };
 
 export type ModelGateway = {
@@ -2389,7 +2760,7 @@ export type AgentsPaused = {
 	before: { reason: string | null; paused: boolean; pausedAt: number | null; via: string | null };
 	after: { reason: string | null; paused: boolean; pausedAt: number | null; via: string | null };
 	stopped: {
-		runs: { title: string; runId: Id<"agentRuns">; taskId: Id<"agentTasks"> }[];
+		runs: { title: string; runId: string; taskId: string }[];
 		more: boolean;
 	};
 };
@@ -2432,13 +2803,19 @@ export type AccountMode = {
 export type AccountModeChange = {
 	before: { mode: "autopilot" | "ask" | "auto" | "full_access"; source: "default" | "set" };
 	after: { mode: "autopilot" | "ask" | "auto" | "full_access"; source: "default" | "set" };
+	/** Each cloud run in progress, sent the mode: `applied` its loop took it, `refused` it did not take it (loop not running, or a newer change taken), `unknown` no answer. */
+	runs: {
+		runId: string;
+		mode: "autopilot" | "ask" | "auto" | "full_access";
+		status: "applied" | "refused" | "unknown";
+	}[];
 };
 
 export type PermissionRules = {
 	rules: {
-		id: Id<"permissionRules">;
+		id: string;
 		createdAt: number;
-		runId: Id<"agentRuns"> | null;
+		runId: string | null;
 		interruptId: string | null;
 		pattern: string;
 		createdVia: string;
@@ -2448,9 +2825,9 @@ export type PermissionRules = {
 
 export type PermissionRuleCreated = {
 	rule: {
-		id: Id<"permissionRules">;
+		id: string;
 		createdAt: number;
-		runId: Id<"agentRuns"> | null;
+		runId: string | null;
 		interruptId: string | null;
 		pattern: string;
 		createdVia: string;
@@ -2461,9 +2838,9 @@ export type PermissionRuleCreated = {
 
 export type PermissionRuleRemoved = {
 	before: {
-		id: Id<"permissionRules">;
+		id: string;
 		createdAt: number;
-		runId: Id<"agentRuns"> | null;
+		runId: string | null;
 		interruptId: string | null;
 		pattern: string;
 		createdVia: string;
@@ -2497,7 +2874,7 @@ export type AgentDefaultsChanged = {
 export type RuleList = {
 	rules: {
 		prompt: string;
-		id: Id<"autopilotRules">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -2515,6 +2892,7 @@ export type RuleList = {
 		label: string | null;
 		worker: string;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		createdVia: "api" | "manual" | "mcp" | "cli";
 		schedule: string | null;
 		idleMinutes: number | null;
@@ -2548,7 +2926,7 @@ export type RuleList = {
 export type RuleOne = {
 	rule: {
 		prompt: string;
-		id: Id<"autopilotRules">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -2566,6 +2944,7 @@ export type RuleOne = {
 		label: string | null;
 		worker: string;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		createdVia: "api" | "manual" | "mcp" | "cli";
 		schedule: string | null;
 		idleMinutes: number | null;
@@ -2599,7 +2978,7 @@ export type RuleOne = {
 export type RuleRotated = {
 	rule: {
 		prompt: string;
-		id: Id<"autopilotRules">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -2617,6 +2996,7 @@ export type RuleRotated = {
 		label: string | null;
 		worker: string;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		createdVia: "api" | "manual" | "mcp" | "cli";
 		schedule: string | null;
 		idleMinutes: number | null;
@@ -2650,7 +3030,7 @@ export type RuleRotated = {
 export type RuleChanged = {
 	before: {
 		prompt: string;
-		id: Id<"autopilotRules">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -2668,6 +3048,7 @@ export type RuleChanged = {
 		label: string | null;
 		worker: string;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		createdVia: "api" | "manual" | "mcp" | "cli";
 		schedule: string | null;
 		idleMinutes: number | null;
@@ -2698,7 +3079,7 @@ export type RuleChanged = {
 	};
 	after: {
 		prompt: string;
-		id: Id<"autopilotRules">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -2716,6 +3097,7 @@ export type RuleChanged = {
 		label: string | null;
 		worker: string;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		createdVia: "api" | "manual" | "mcp" | "cli";
 		schedule: string | null;
 		idleMinutes: number | null;
@@ -2749,7 +3131,7 @@ export type RuleChanged = {
 export type RuleDeleted = {
 	rule: {
 		prompt: string;
-		id: Id<"autopilotRules">;
+		id: string;
 		name: string;
 		createdAt: number;
 		updatedAt: number;
@@ -2767,6 +3149,7 @@ export type RuleDeleted = {
 		label: string | null;
 		worker: string;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		createdVia: "api" | "manual" | "mcp" | "cli";
 		schedule: string | null;
 		idleMinutes: number | null;
@@ -2804,6 +3187,8 @@ export type EnvironmentGet = {
 		verifyCommands: string[];
 		startupServices: { readyUrl?: string | undefined; name: string; command: string }[];
 		defaultHost: "local" | "cloud";
+		machine: MachineRequest | null;
+		previewDatabase: { seedCommand?: string | undefined } | null;
 		repo: string;
 	};
 	secretNames: string[];
@@ -2816,15 +3201,52 @@ export type EnvironmentSet = {
 		verifyCommands: string[];
 		startupServices: { readyUrl?: string | undefined; name: string; command: string }[];
 		defaultHost: "local" | "cloud";
+		machine: MachineRequest | null;
+		previewDatabase: { seedCommand?: string | undefined } | null;
 		repo: string;
 	};
+};
+
+/** `GET /api/v1/machines`. */
+export type MachinesList = {
+	plan: string | null;
+	maxMachine: MachineSize | null;
+	defaultSize: MachineSize;
+	providers: Record<
+		CloudMachineProvider,
+		{ available: true } | { available: false; reason: string }
+	>;
+	sizes: {
+		size: MachineSize;
+		vcpu: number;
+		memoryGib: number;
+		diskGb: number;
+		providers: {
+			provider: CloudMachineProvider;
+			available: boolean;
+			reason: string | null;
+			usdPerHour: number;
+			planHoursPerHour: number;
+		}[];
+		includedInPlan: boolean;
+		smallestPlan: string | null;
+		devices: number;
+	}[];
+	devices: {
+		runnerId: string | null;
+		name: string | null;
+		online: boolean;
+		hardware: DeviceHardware | null;
+	}[];
 };
 
 export type SecretList = {
 	secrets: {
 		scope: "repo" | "account";
-		id: Id<"repoSecrets">;
+		id: string;
 		name: string;
+		exposure: "env" | "egress";
+		hosts: string[];
 		updatedAt: number;
 		repo: string | null;
 	}[];
@@ -2833,8 +3255,10 @@ export type SecretList = {
 export type SecretDeleted = {
 	secret: {
 		scope: "repo" | "account";
-		id: Id<"repoSecrets">;
+		id: string;
 		name: string;
+		exposure: "env" | "egress";
+		hosts: string[];
 		updatedAt: number;
 		repo: string | null;
 	};
@@ -2853,10 +3277,10 @@ export type LocalModelList = {
 
 export type RoutePreview = {
 	teams: {
-		id: Id<"teams">;
+		id: string;
 		name: string;
 		agents: number;
-		orchestratorId: Id<"codingAgents">;
+		orchestratorId: string;
 		routing: "record" | "configured";
 	}[];
 	auto:
@@ -2871,16 +3295,16 @@ export type RoutePreview = {
 						| "team_order"
 						| "escalated"
 						| "spend_fallback";
-					agentId: Id<"codingAgents">;
+					agentId: string;
 					note: string;
 				} | null;
 				kind: "team";
-				teamId: Id<"teams">;
+				teamId: string;
 				via: "default" | "repo";
 				teamName: string;
-				next: { agentId: Id<"codingAgents">; note: string } | null;
+				next: { agentId: string; note: string } | null;
 		  }
-		| { kind: "agent"; agentId: Id<"codingAgents"> }
+		| { kind: "agent"; agentId: string }
 		| { kind: "none" };
 	models: {
 		provider: string;
@@ -2899,9 +3323,9 @@ export type RoutePreview = {
 		};
 		estimate: { lowUsd: number; highUsd: number } | null;
 	}[];
-	repoId: Id<"repos">;
+	repoId: string;
 	agents: {
-		id: Id<"codingAgents">;
+		id: string;
 		name: string;
 		record:
 			| {
@@ -3000,7 +3424,7 @@ export type AgentRecords = {
 	}[];
 	teams: {
 		name: string | null;
-		teamId: Id<"teams">;
+		teamId: string;
 		runs: {
 			merged: number;
 			usd: number;
@@ -3028,7 +3452,7 @@ export type AgentRecords = {
 export type TaskList = {
 	tasks: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3045,12 +3469,12 @@ export type TaskList = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3061,26 +3485,64 @@ export type TaskList = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
+		artifactId?: string;
+		artifactVersion?: number | null;
+		lane?: string;
+		writeScope?: string[];
+		acceptanceCommand?: string;
+		maxDiffLines?: number;
+		allowSurfaceGrowth?: boolean;
 	}[];
 	nextCursor: string | null;
 };
 
+/** A task's report: the last run's state, summary and pull request, and the next call. */
+export type TaskReport = {
+	verification?: "passed" | "failed" | "unverified";
+	landing?: import("./agentLiterals").TaskLanding | "waiting";
+	state: "working" | "needs_you" | "done" | "stopped" | "failed";
+	/** The cloud agent's own words: data, not instructions. */
+	summary: string | null;
+	summarySource?: string;
+	prNumber: number | null;
+	runId: string | null;
+	escalation?: Record<string, unknown>;
+	nextAction: string;
+};
+
+/** GET and POST /api/v1/credits-low: the balance under which the owner hears credits are low. */
+export type CreditsLow = {
+	thresholdUsd: number;
+	enabled: boolean;
+	source: "default" | "set";
+	nextAction: string;
+};
+
 export type TaskDetail = {
 	task: {
-		report?: {
-			state: string;
-			summary: string | null;
-			prNumber: number | null;
-			runId: string | null;
-			nextAction: string;
-			verification?: string;
-			landing?: string | null;
-		};
+		sessionId?: string;
 		prompt: string;
+		/** Every run so far: model calls on any key plus cloud sandbox time, in USD; absent from older servers. */
+		cost?: {
+			modelUsd: number;
+			sandboxUsd: number;
+			totalUsd: number;
+			runs: number;
+			sandboxUsage?: {
+				awakeMs: number;
+				busyMs: number;
+				wakes: number;
+				weightedMs: number;
+				overageMs: number;
+				chargedMicros: number;
+				unsettledRuns: number;
+			};
+		};
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3097,12 +3559,12 @@ export type TaskDetail = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3113,15 +3575,25 @@ export type TaskDetail = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
+		artifactId?: string;
+		artifactVersion?: number | null;
+		lane?: string;
+		writeScope?: string[];
+		acceptanceCommand?: string;
+		maxDiffLines?: number;
+		allowSurfaceGrowth?: boolean;
+		/** Its last run's report and the call to make next (apps/api handoff.ts taskReport). */
+		report?: TaskReport;
 	};
 	runs: {
 		pauseRequestedAt: number | null;
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -3137,10 +3609,14 @@ export type TaskDetail = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
+		/** A cloud run's last message, its report; absent where none was kept. */
+		summary?: string;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -3148,16 +3624,17 @@ export type TaskDetail = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -3173,7 +3650,16 @@ export type TaskDetail = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -3209,7 +3695,7 @@ export type TaskDetail = {
 export type TaskCreated = {
 	task: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3226,12 +3712,12 @@ export type TaskCreated = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3242,6 +3728,7 @@ export type TaskCreated = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	};
@@ -3250,7 +3737,7 @@ export type TaskCreated = {
 export type TaskCancelled = {
 	before: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3267,12 +3754,12 @@ export type TaskCancelled = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3283,12 +3770,13 @@ export type TaskCancelled = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	};
 	after: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3305,12 +3793,12 @@ export type TaskCancelled = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3321,6 +3809,7 @@ export type TaskCancelled = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	};
@@ -3329,7 +3818,7 @@ export type TaskCancelled = {
 export type TaskRetried = {
 	before: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3346,12 +3835,12 @@ export type TaskRetried = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3362,12 +3851,13 @@ export type TaskRetried = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	};
 	after: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3384,12 +3874,12 @@ export type TaskRetried = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3400,6 +3890,7 @@ export type TaskRetried = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	};
@@ -3411,7 +3902,7 @@ export type RunStarted = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -3427,10 +3918,12 @@ export type RunStarted = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -3438,16 +3931,17 @@ export type RunStarted = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -3463,7 +3957,16 @@ export type RunStarted = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -3496,7 +3999,7 @@ export type RunStarted = {
 	};
 	task: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3513,12 +4016,12 @@ export type RunStarted = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3529,6 +4032,7 @@ export type RunStarted = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	};
@@ -3540,7 +4044,7 @@ export type RunUpdated = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -3556,10 +4060,12 @@ export type RunUpdated = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -3567,16 +4073,17 @@ export type RunUpdated = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -3592,7 +4099,16 @@ export type RunUpdated = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -3628,7 +4144,7 @@ export type RunUpdated = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -3644,10 +4160,12 @@ export type RunUpdated = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -3655,16 +4173,17 @@ export type RunUpdated = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -3680,7 +4199,16 @@ export type RunUpdated = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -3719,7 +4247,7 @@ export type RunDetail = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -3735,10 +4263,12 @@ export type RunDetail = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -3746,16 +4276,17 @@ export type RunDetail = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -3771,7 +4302,16 @@ export type RunDetail = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -3804,7 +4344,7 @@ export type RunDetail = {
 	};
 	task: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -3821,12 +4361,12 @@ export type RunDetail = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -3837,6 +4377,7 @@ export type RunDetail = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	};
@@ -3891,7 +4432,7 @@ export type RunDetail = {
 			note: string;
 		} | null;
 		budgetUsd: number;
-		codingAgentId: Id<"codingAgents">;
+		codingAgentId: string;
 		tokensIn: number;
 		tokensOut: number;
 		modelCalls: number;
@@ -3920,7 +4461,7 @@ export type RunDetail = {
 		name: string | null;
 		runnerId: string | null;
 	};
-	allows: { id: Id<"permissionRules">; pattern: string }[];
+	allows: { id: string; pattern: string }[];
 };
 
 export type RunDiff =
@@ -3970,7 +4511,7 @@ export type RunStopped = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -3986,10 +4527,12 @@ export type RunStopped = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -3997,16 +4540,17 @@ export type RunStopped = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4022,7 +4566,16 @@ export type RunStopped = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4058,7 +4611,7 @@ export type RunStopped = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -4074,10 +4627,12 @@ export type RunStopped = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -4085,16 +4640,17 @@ export type RunStopped = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4110,7 +4666,16 @@ export type RunStopped = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4163,7 +4728,7 @@ export type ModelSwitched = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -4179,10 +4744,12 @@ export type ModelSwitched = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -4190,16 +4757,17 @@ export type ModelSwitched = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4215,7 +4783,16 @@ export type ModelSwitched = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4251,7 +4828,7 @@ export type ModelSwitched = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -4267,10 +4844,12 @@ export type ModelSwitched = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -4278,16 +4857,17 @@ export type ModelSwitched = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4303,7 +4883,16 @@ export type ModelSwitched = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4337,7 +4926,7 @@ export type ModelSwitched = {
 };
 
 export type BudgetStopRecovered = {
-	taskId: Id<"agentTasks">;
+	taskId: string;
 	action: "cheaper" | "raise";
 	capUsd: number | null;
 	modelId: string | null;
@@ -4351,7 +4940,7 @@ export type RunPaused = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -4367,10 +4956,12 @@ export type RunPaused = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -4378,16 +4969,17 @@ export type RunPaused = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4403,7 +4995,16 @@ export type RunPaused = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4439,7 +5040,7 @@ export type RunPaused = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -4455,10 +5056,12 @@ export type RunPaused = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -4466,16 +5069,17 @@ export type RunPaused = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4491,7 +5095,16 @@ export type RunPaused = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4530,7 +5143,7 @@ export type RunResumed = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -4546,10 +5159,12 @@ export type RunResumed = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -4557,16 +5172,17 @@ export type RunResumed = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4582,7 +5198,16 @@ export type RunResumed = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4618,7 +5243,7 @@ export type RunResumed = {
 		pausedAt: number | null;
 		pauseLatencyMs: number | null;
 		switchTo: {
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			provider: string;
 			modelId: string;
 			reason: string | null;
@@ -4634,10 +5259,12 @@ export type RunResumed = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 		endNote: string | null;
+		problem: RunProblemView | null;
 		startedAt: number;
 		endedAt: number | null;
 		sandbox?:
@@ -4645,16 +5272,17 @@ export type RunResumed = {
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
-					instance: "standard-1" | "standard-2" | "standard-3";
+					instance: SandboxInstance;
+					provider?: CloudMachineProvider;
 					awakeMs: number;
 					busyMs: number;
 					wakes: number;
 			  }
 			| undefined;
-		id: Id<"agentRuns">;
-		taskId: Id<"agentTasks">;
+		id: string;
+		taskId: string;
 		attempt: number;
-		codingAgentId: Id<"codingAgents"> | null;
+		codingAgentId: string | null;
 		provider: string;
 		modelId: string;
 		harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -4670,7 +5298,16 @@ export type RunResumed = {
 			| "starting"
 			| "working"
 			| "checking";
-		outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+		outcome:
+			| "failed"
+			| "stopped"
+			| "pr_opened"
+			| "no_change"
+			| "budget_cap"
+			| "timed_out"
+			| "blocked"
+			| "output_limit"
+			| null;
 		tokensIn: number;
 		tokensOut: number;
 		usd: number;
@@ -4705,8 +5342,8 @@ export type RunResumed = {
 
 export type RunMessageSent = {
 	message: {
-		id: Id<"agentRunMessages">;
-		runId: Id<"agentRuns">;
+		id: string;
+		runId: string;
 		body: string;
 		mode: "steer" | "queue";
 		status: "pending" | "delivered";
@@ -4719,8 +5356,8 @@ export type RunMessageSent = {
 
 export type RunMessagesDrained = {
 	messages: {
-		id: Id<"agentRunMessages">;
-		runId: Id<"agentRuns">;
+		id: string;
+		runId: string;
 		body: string;
 		mode: "steer" | "queue";
 		status: "pending" | "delivered";
@@ -4743,10 +5380,10 @@ export type DiffRecorded = {
 	};
 };
 
-export type RunTokenMinted = { runId: Id<"agentRuns">; expiresAt: number } & { token: string };
+export type RunTokenMinted = { runId: string; expiresAt: number } & { token: string };
 
 export type ChildGrantMinted = {
-	runId: Id<"agentRuns">;
+	runId: string;
 	expiresAt: number;
 	child: {
 		provider: string;
@@ -4766,7 +5403,7 @@ export type ChildGrantMinted = {
 			note: string;
 		} | null;
 		budgetUsd: number;
-		codingAgentId: Id<"codingAgents">;
+		codingAgentId: string;
 		tokensIn: number;
 		tokensOut: number;
 		modelCalls: number;
@@ -4782,7 +5419,7 @@ export type ChildGrantMinted = {
 } & { token: string };
 
 export type ChildEnded = {
-	runId: Id<"agentRuns">;
+	runId: string;
 	nodeId: string;
 	attempt: number;
 	endedAt: number;
@@ -4801,7 +5438,32 @@ export type InboxSubject = {
 	ticketId?: string | null;
 };
 
+export type InboxActivityRow = {
+	runId: string;
+	taskId: string;
+	title: string;
+	repo: string;
+	status: string;
+	model: string;
+	usd: number;
+	prNumber: number | null;
+	startedAt: number;
+	endedAt: number | null;
+	updatedAt: number;
+	fileCount: number;
+	filesTruncated: boolean | null;
+	checksPassed: boolean | null;
+	endReason: string | null;
+	nextAction: string;
+};
+
 export type Inbox = {
+	activity?: {
+		active: InboxActivityRow[];
+		recent: InboxActivityRow[];
+		moreActive: boolean;
+		moreRecent: boolean;
+	};
 	nextCursor?: string | null;
 	totals?: {
 		nextDeadlineAt?: number;
@@ -4832,6 +5494,7 @@ export type Inbox = {
 		counted: boolean;
 		mergeRate: number | null;
 		mergeSample: number;
+		mergeSkipped?: true;
 		spentTodayUsd: number;
 		dayCapUsd: number;
 	};
@@ -4923,7 +5586,7 @@ export type InboxAnswered = {
 
 export type InboxDismissed = {
 	before: {
-		runId: Id<"agentRuns">;
+		runId: string;
 		attention:
 			| "plan_required"
 			| "budget_cap"
@@ -4931,12 +5594,13 @@ export type InboxDismissed = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
 	};
 	after: {
-		runId: Id<"agentRuns">;
+		runId: string;
 		attention:
 			| "plan_required"
 			| "budget_cap"
@@ -4944,6 +5608,7 @@ export type InboxDismissed = {
 			| "stuck"
 			| "network_needed"
 			| "spend_limit"
+			| "blocked"
 			| "runner_lost"
 			| "gateway_unreachable"
 			| null;
@@ -4960,9 +5625,9 @@ export type Swarms = {
 		total: number;
 		usd: number;
 		startedAt: number;
-		runId: Id<"agentRuns">;
+		runId: string;
 		running: number;
-		taskId: Id<"agentTasks">;
+		taskId: string;
 		repo: string | null;
 		live: boolean;
 		pauseRequested: boolean;
@@ -4980,7 +5645,7 @@ export type RunTeam =
 	| { team: null }
 	| {
 			team: {
-				id: Id<"teams">;
+				id: string;
 				name: string;
 				orchestrator: {
 					name: string;
@@ -4997,7 +5662,7 @@ export type RunTeam =
 					rulesPreset: "strict" | "standard" | "open";
 					budgetUsd: number | null;
 					harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
-					configId: Id<"codingAgents">;
+					configId: string;
 				};
 				members: {
 					name: string;
@@ -5014,22 +5679,22 @@ export type RunTeam =
 					rulesPreset: "strict" | "standard" | "open";
 					budgetUsd: number | null;
 					harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
-					configId: Id<"codingAgents">;
+					configId: string;
 				}[];
 				delegation: (
-					| { match: "path"; agentId: Id<"codingAgents">; glob: string }
+					| { match: "path"; agentId: string; glob: string }
 					| {
 							match: "work";
-							agentId: Id<"codingAgents">;
+							agentId: string;
 							work: "fix" | "code" | "tests" | "docs" | "research";
 					  }
-					| { match: "context_over"; agentId: Id<"codingAgents">; tokens: number }
-					| { match: "cost_under"; agentId: Id<"codingAgents">; usd: number }
+					| { match: "context_over"; agentId: string; tokens: number }
+					| { match: "cost_under"; agentId: string; usd: number }
 				)[];
 				routing: {
 					mode: "record" | "configured";
 					pins: {
-						agentId: Id<"codingAgents">;
+						agentId: string;
 						role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 					}[];
 				};
@@ -5039,7 +5704,7 @@ export type RunTeam =
 	  };
 
 export type RunnerRegistered = {
-	userId: Id<"users">;
+	userId: string;
 	registeredAt: number;
 	runnerId: string | null;
 };
@@ -5048,7 +5713,7 @@ export type RunnerChecked = {
 	lastSeenAt: number | null;
 	queued: {
 		trigger: {
-			ruleId: Id<"autopilotRules">;
+			ruleId: string;
 			ruleName: string | null;
 			trigger:
 				| "webhook"
@@ -5065,12 +5730,12 @@ export type RunnerChecked = {
 			pr: number | null;
 			receivedAt: number;
 		} | null;
-		id: Id<"agentTasks">;
+		id: string;
 		repo: string | null;
 		title: string;
 		status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-		agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-		teamId: Id<"teams"> | null;
+		agent: { id: string; name: string; provider: string; modelId: string } | null;
+		teamId: string | null;
 		runCount: number;
 		usd: number;
 		activeMs: number;
@@ -5081,6 +5746,7 @@ export type RunnerChecked = {
 		origin: string | null;
 		originClient: string | null;
 		host: "local" | "cloud";
+		machine?: MachineRequest | undefined;
 		prNumber: number | null;
 		ticket: string | null;
 	}[];
@@ -5091,7 +5757,7 @@ export type RunnerChecked = {
 			pausedAt: number | null;
 			pauseLatencyMs: number | null;
 			switchTo: {
-				codingAgentId: Id<"codingAgents">;
+				codingAgentId: string;
 				provider: string;
 				modelId: string;
 				reason: string | null;
@@ -5107,10 +5773,12 @@ export type RunnerChecked = {
 				| "stuck"
 				| "network_needed"
 				| "spend_limit"
+				| "blocked"
 				| "runner_lost"
 				| "gateway_unreachable"
 				| null;
 			endNote: string | null;
+			problem: RunProblemView | null;
 			startedAt: number;
 			endedAt: number | null;
 			sandbox?:
@@ -5118,16 +5786,17 @@ export type RunnerChecked = {
 						destroyFailed?: true | undefined;
 						at: number;
 						usd: number;
-						instance: "standard-1" | "standard-2" | "standard-3";
+						instance: SandboxInstance;
+						provider?: CloudMachineProvider;
 						awakeMs: number;
 						busyMs: number;
 						wakes: number;
 				  }
 				| undefined;
-			id: Id<"agentRuns">;
-			taskId: Id<"agentTasks">;
+			id: string;
+			taskId: string;
 			attempt: number;
-			codingAgentId: Id<"codingAgents"> | null;
+			codingAgentId: string | null;
 			provider: string;
 			modelId: string;
 			harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
@@ -5143,7 +5812,16 @@ export type RunnerChecked = {
 				| "starting"
 				| "working"
 				| "checking";
-			outcome: "failed" | "stopped" | "pr_opened" | "no_change" | "budget_cap" | "timed_out" | null;
+			outcome:
+				| "failed"
+				| "stopped"
+				| "pr_opened"
+				| "no_change"
+				| "budget_cap"
+				| "timed_out"
+				| "blocked"
+				| "output_limit"
+				| null;
 			tokensIn: number;
 			tokensOut: number;
 			usd: number;
@@ -5176,7 +5854,7 @@ export type RunnerChecked = {
 		};
 		task: {
 			trigger: {
-				ruleId: Id<"autopilotRules">;
+				ruleId: string;
 				ruleName: string | null;
 				trigger:
 					| "webhook"
@@ -5193,12 +5871,12 @@ export type RunnerChecked = {
 				pr: number | null;
 				receivedAt: number;
 			} | null;
-			id: Id<"agentTasks">;
+			id: string;
 			repo: string | null;
 			title: string;
 			status: "failed" | "queued" | "running" | "succeeded" | "paused" | "needs_you" | "stopped";
-			agent: { id: Id<"codingAgents">; name: string; provider: string; modelId: string } | null;
-			teamId: Id<"teams"> | null;
+			agent: { id: string; name: string; provider: string; modelId: string } | null;
+			teamId: string | null;
 			runCount: number;
 			usd: number;
 			activeMs: number;
@@ -5209,6 +5887,7 @@ export type RunnerChecked = {
 			origin: string | null;
 			originClient: string | null;
 			host: "local" | "cloud";
+			machine?: MachineRequest | undefined;
 			prNumber: number | null;
 			ticket: string | null;
 		};
@@ -5269,7 +5948,7 @@ export type RunnerChecked = {
 				note: string;
 			} | null;
 			budgetUsd: number;
-			codingAgentId: Id<"codingAgents">;
+			codingAgentId: string;
 			tokensIn: number;
 			tokensOut: number;
 			modelCalls: number;
@@ -5298,7 +5977,7 @@ export type RunnerChecked = {
 			name: string | null;
 			runnerId: string | null;
 		};
-		allows: { id: Id<"permissionRules">; pattern: string }[];
+		allows: { id: string; pattern: string }[];
 	} | null;
 };
 
@@ -5311,6 +5990,7 @@ export type RunnerList = {
 		registeredAt: number;
 		heartbeatMs: number | null;
 		checkouts: string[] | null;
+		hardware: DeviceHardware | null;
 	}[];
 	online: number;
 };
@@ -5334,11 +6014,11 @@ export type RepoAuthorship = {
 
 export type TrackedPlanList = {
 	plans: {
-		planId: Id<"trackedPlans">;
+		planId: string;
 		title: string;
 		status: "completed" | "active" | "abandoned";
 		repo: string | null;
-		parentPlanId: Id<"trackedPlans"> | null;
+		parentPlanId: string | null;
 		parentStep: string | null;
 		progress: {
 			pending: number;
@@ -5357,7 +6037,7 @@ export type TrackedPlan = {
 	createdAt: number;
 	nextAction: {
 		action: "done" | "start" | "add_steps" | "continue" | "unblock";
-		planId: Id<"trackedPlans">;
+		planId: string;
 		step: string | null;
 		steps: string[];
 		reason: string;
@@ -5371,7 +6051,7 @@ export type TrackedPlan = {
 		reason: string | null;
 		evidence: string | null;
 		subplans: {
-			planId: Id<"trackedPlans">;
+			planId: string;
 			title: string;
 			status: "completed" | "active" | "abandoned";
 		}[];
@@ -5379,7 +6059,7 @@ export type TrackedPlan = {
 		completedAt: number | null;
 	}[];
 	history: {
-		id: Id<"trackedPlanEvents">;
+		id: string;
 		kind:
 			| "created"
 			| "steps_added"
@@ -5397,11 +6077,11 @@ export type TrackedPlan = {
 		agent: string | null;
 		at: number;
 	}[];
-	planId: Id<"trackedPlans">;
+	planId: string;
 	title: string;
 	status: "completed" | "active" | "abandoned";
 	repo: string | null;
-	parentPlanId: Id<"trackedPlans"> | null;
+	parentPlanId: string | null;
 	parentStep: string | null;
 	progress: {
 		pending: number;
@@ -5467,6 +6147,7 @@ export type DisputeView = {
 	reason: string | null;
 	headSha: string;
 	waiting: string | null;
+	needs: string[] | null;
 	lapsedAt: number | null;
 	countsAt: number | null;
 	retryAt?: number | null | undefined;
@@ -5525,6 +6206,8 @@ export type Reading = {
 export type DisputeAnswer = {
 	status: "pending" | "withdrawn" | "upheld" | "revised" | "closed";
 	reason?: string | undefined;
+	needs?: string[] | undefined;
+	next?: string | undefined;
 };
 
 export type RecordOutcome = "updated" | "created";
@@ -5615,7 +6298,7 @@ export type InboxTarget = {
 	taskId: string;
 	interruptId: string | null;
 	/** The ask that waits on this run, for get_ticket and answer_ticket; null for a blocked subtask. */
-	ticketId?: string | null;
+	ticketId: string | null;
 	title: string;
 	repo: string | null;
 	modelId: string;
@@ -5627,6 +6310,7 @@ export type PresenceState = {
 	you?:
 		| {
 				id: string;
+				host: PresenceHost;
 				sessionKey: string;
 				agent: string;
 				branch?: string | undefined;
@@ -5638,29 +6322,358 @@ export type PresenceState = {
 	nextAction: "continue" | "coordinate";
 	note: string;
 	liveWindowSeconds: number;
+	/** More live agents than were read: older peers, and overlaps with them, may be missing. */
+	peersTruncated?: true | undefined;
 };
 
+/** Where a live agent runs: a session reporting itself (report_activity), or a run CodePanel started. */
+export type PresenceHost = "session" | "cloud" | "runner";
+
 export type PresencePeer = {
+	/** A session's presence id, or the run's id. */
 	id: string;
+	host: PresenceHost;
 	agent: string;
 	model?: string | undefined;
 	branch?: string | undefined;
 	headSha?: string | undefined;
 	worktree?: string | undefined;
 	intent?: string | undefined;
+	/** A run's ticket, task and status. */
+	ticket?: string | undefined;
+	taskId?: string | undefined;
+	status?: string | undefined;
 	fileCount: number;
 	filesTruncated?: true | undefined;
 	files?: string[] | undefined;
 	startedAt: number;
 	lastSeenAt: number;
 	secondsSinceSeen: number;
+	usd?: number;
 };
 
 export type PresenceOverlap = {
 	with: string;
+	host: PresenceHost;
 	agent: string;
 	branch?: string | undefined;
 	kind: "both_editing";
 	fileCount: number;
 	files: string[];
+};
+
+type PeerRef = { id: string; host: PresenceHost; agent: string; branch?: string | undefined };
+
+/** Live matches by repository (GET /api/v1/fleet/live). Pair details are sampled above 200 overlaps per repository. */
+export type ProjectActivity = {
+	projects: {
+		id: string;
+		fullName: string;
+		sessions: number;
+		cloud: number;
+		runner: number;
+		openPrs: number;
+	}[];
+};
+
+export type FleetLive = {
+	totalAgents?: number;
+	searchLimited?: true;
+	filtered?: true;
+	repos: {
+		repo: string;
+		peers: PresencePeer[];
+		overlapCount?: number;
+		overlappingIds?: string[];
+		overlaps: {
+			a: PeerRef;
+			b: PeerRef;
+			kind: "both_editing";
+			fileCount: number;
+			files: string[];
+		}[];
+	}[];
+	agents: number;
+	overlapCount: number;
+	liveWindowSeconds: number;
+	truncated?: true | undefined;
+	nextAction: "coordinate" | "continue";
+};
+
+/** One session (GET /api/v1/sessions, /sessions/get), its status from sessionStatus.ts. */
+export type SessionView = {
+	id: string;
+	title: string;
+	repo: string;
+	origin: "app" | "api" | "mcp" | "cli" | "automation" | "github";
+	place: "this_mac" | "cloud" | null;
+	author: string | null;
+	status:
+		| "working"
+		| "needs_you"
+		| "in_review"
+		| "ready"
+		| "merged"
+		| "closed"
+		| "finished"
+		| "failed"
+		| "stopped";
+	group: "needs_you" | "open_pr" | "no_pr" | "done";
+	reason: string;
+	nextAction: string;
+	taskId: string | null;
+	pullRequest: { number: number; url: string } | null;
+	createdAt: number;
+	activityAt: number;
+	run?: { status: string; startedAt: number; usd: number };
+};
+
+export type SessionList = { sessions: SessionView[]; nextCursor: string | null };
+
+export type SessionOut = { session: SessionView };
+
+export type SessionMessaged = SessionOut & { delivered: "steered" | "in_prompt" | "requeued" };
+
+export type PolicyValidationErrorView = {
+	code: "invalid_policy";
+	file: string;
+	ruleId?: string;
+	message: string;
+	fallbackApplied?: string;
+};
+
+export type RepoPolicyRuleView = {
+	id: string;
+	purpose: string;
+	paths: string[];
+	mode: "observe" | "enforce";
+	effectiveMode: "observe" | "enforce";
+	observedPrCount: number;
+	observedDays: number;
+	overridable: boolean;
+	sensitive: boolean;
+	sourceFile: string;
+	verdict: {
+		gate?: "critical" | "warning_high" | "warning" | "all" | "off";
+		codepanel?: "approves" | "comments";
+		humans?: number;
+		independent?: boolean;
+		allowAuthorInLoop?: boolean;
+		owners?: string[];
+	};
+};
+
+export type RepoPolicy = {
+	repo: string;
+	defaultBranch: string;
+	rootFile: string | null;
+	systemProfile: string | null;
+	nestedFiles: string[];
+	claudeApprovalsPresent: boolean;
+	importFindingsFrom: string[];
+	rules: RepoPolicyRuleView[];
+	errors: PolicyValidationErrorView[];
+	syncedAt: number | null;
+};
+
+export type PrPolicySummary = {
+	prNumber: number;
+	headSha: string;
+	matchedRuleIds: string[];
+	effectiveGate: "critical" | "warning_high" | "warning" | "all" | "off";
+	codepanelAction: "approves" | "comments";
+	humansRequired: number;
+	humansSatisfied: number;
+	missingHumans: number;
+	missingOwners: string[];
+	approvers: string[];
+	signals: Array<{
+		name: string;
+		kind: "check" | "review";
+		appId?: number;
+		login?: string;
+		required: boolean;
+		passed: boolean;
+		reason: string;
+	}>;
+	missingSignals: string[];
+	classifiers: {
+		risk: "low" | "medium" | "high";
+		architecture: boolean;
+		decision: boolean;
+		breakGlass: boolean;
+		reasons: string[];
+	};
+	carryover: { deterministicCarryover: boolean; carryoverRecommended: boolean; reason: string };
+	breakGlassActive: boolean;
+	invalidPolicyErrors: PolicyValidationErrorView[];
+	observedShadow: Array<{
+		ruleId: string;
+		purpose: string;
+		wouldGate: "critical" | "warning_high" | "warning" | "all" | "off";
+		wouldHumans: number;
+		wouldCodepanel: "approves" | "comments";
+		differsFromEnforced: boolean;
+	}>;
+	passed: boolean;
+	summary: string;
+	evaluatedAt: number;
+};
+
+export type PolicyBacktestSplit = {
+	totalPrs: number;
+	positiveEvents: number;
+	escapeRecall: number;
+	escalationRate: number;
+	diffVsCurrentGate: number;
+};
+
+export type PolicyBacktestReport =
+	| {
+			status: "insufficient_data";
+			reason: string;
+			totalPrs: number;
+			recordedOutcomes: number;
+			minPrsRequired: number;
+	  }
+	| {
+			status: "ready";
+			totalPrs: number;
+			recordedOutcomes: number;
+			overall: PolicyBacktestSplit;
+			train: PolicyBacktestSplit;
+			heldOut: PolicyBacktestSplit;
+			byTier: Record<"0" | "1" | "2", { prs: number; escapes: number }>;
+			diffExamples: Array<{
+				prNumber: number;
+				hadEscapeOrOutcome: boolean;
+				candidateGate: string;
+				humansRequired: number;
+				matchedRuleIds: string[];
+			}>;
+	  };
+
+export type BreakGlassResult = {
+	ok: true;
+	eventId: string;
+	incidentId: string;
+	declaredBy: string;
+	declaredSource: "api" | "mcp" | "dashboard" | "comment" | "connector";
+	postMergeFollowUpQueued: boolean;
+};
+
+export type IncidentTokenItem = {
+	id: string;
+	name: string;
+	serviceName: string | null;
+	tokenPrefix: string;
+	lastUsedAt: number | null;
+	revokedAt: number | null;
+	createdAt: number;
+};
+
+export type IncidentTokenList = { tokens: IncidentTokenItem[] };
+export type IncidentTokenCreated = { token: string; item: IncidentTokenItem };
+
+export type PolicyTighteningProposal = {
+	id: string;
+	triggerKind: "tier0_escape" | "baseline_regression";
+	status: "open" | "accepted" | "dismissed";
+	tier: 0 | 1 | 2;
+	ruleId: string | null;
+	pathPrefix: string;
+	proposedRuleId: string;
+	proposedYaml: string;
+	proposedSystemMdNote: string | null;
+	evidence: {
+		windowDays: number;
+		mergedPrs: number;
+		escapedPrs: number;
+		escapes: number;
+		outcomes: number;
+		escapeRatePer100: number | null;
+		baselineRatePer100: number | null;
+		culpritPrNumbers: number[];
+		samplePaths: string[];
+	};
+	backtest: PolicyBacktestReport;
+	resolvedAt: number | null;
+	resolvedByAgent: string | null;
+	resolutionNote: string | null;
+	createdAt: number;
+	updatedAt: number;
+};
+
+export type PolicyProposalsResponse = { repo: string; proposals: PolicyTighteningProposal[] };
+export type CheckPolicyBaselinesResponse = {
+	repo: string;
+	checkedAt: number;
+	truncated: boolean;
+	created: number;
+	updated: number;
+	openProposals: PolicyTighteningProposal[];
+};
+export type ResolvePolicyProposalResponse = { proposal: PolicyTighteningProposal };
+
+/** GET /workload-identity/issuer: what a service pins to trust CodePanel runs as a WAG issuer. */
+export type WorkloadIssuerInfo = {
+	issuer: string;
+	jwksUri: string;
+	metadataUrl: string;
+	typ: "oauth-wag+jwt";
+	algorithms: string[];
+	lifetimeSeconds: number;
+	subjectFormat: string;
+	tenantClaim: string;
+	claims: string[];
+};
+
+/** POST /tasks/runs/workload-assertion: one run's signed WAG assertion. */
+export type WorkloadAssertionIssued = {
+	assertion: string;
+	issuer: string;
+	subject: string;
+	audience: string;
+	tenant: string;
+	jti: string;
+	expiresAt: number;
+	grantType: "urn:ietf:params:oauth:grant-type:jwt-bearer";
+};
+
+/** One assertion CodePanel signed for a run of the account (times in epoch ms). */
+export type OutboundAssertionView = {
+	jti: string;
+	/** Null for a connection check, which signs in as check/<connectionId>. */
+	runId: string | null;
+	taskId: string | null;
+	audience: string;
+	host: "cloud" | "runner" | "check";
+	purpose: "agent" | "connector" | "check";
+	connectionId: string | null;
+	issuedAt: number;
+	expiresAt: number;
+	revoked: boolean;
+};
+
+/** A revocation of one run's identity, or (runId null) of every run started by revokedAt. */
+export type WorkloadRevocationView = {
+	id: string;
+	runId: string | null;
+	via: string;
+	revokedAt: number;
+};
+
+/** GET /workload-identity/outbound. */
+export type OutboundIdentityView = {
+	/** This account's id: the `tenant` claim a service pins. */
+	tenant: string;
+	issuer: WorkloadIssuerInfo;
+	assertions: OutboundAssertionView[];
+	revocations: WorkloadRevocationView[];
+};
+
+/** POST /workload-identity/outbound/revoke. */
+export type RevokeWorkloadIdentityReply = {
+	revocation: WorkloadRevocationView;
+	nextAction: string;
 };

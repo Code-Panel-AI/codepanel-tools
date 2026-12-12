@@ -5,11 +5,14 @@ import {
 	type CrossFamilySetting,
 	type EscalationSetting,
 	GATE_LEVELS,
+	GATE_MODES,
 	type GateLevel,
+	NO_VERDICT_POLICIES,
 	type ReasoningEffort,
 	type ReviewSwitchesUpdate,
+	type SetUpReviewsArgs,
 } from "@codepanel/client/client";
-import { type PanelPlanCommand, parsePanelPlan } from "./panelPlanCommand";
+import { goalLevel, type PanelPlanCommand, parsePanelPlan } from "./panelPlanCommand";
 import {
 	crossFamilyFlag,
 	escalationFlag,
@@ -19,10 +22,16 @@ import {
 import { MAX_ROUNDS, noExtra, type Reader, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
+/** The most repositories `repos --connectable --limit` may ask for. */
+const MAX_CONNECTABLE = 100;
+
 export type SetupCommand =
-	| { kind: "repos"; connectable: boolean }
+	| { kind: "repos"; connectable: boolean; query?: string; owner?: string; limit?: number }
 	| { kind: "repos.connect"; repo: string }
+	| { kind: "repos.readiness"; repo: string }
+	| ({ kind: "repos.setup" } & SetUpReviewsArgs)
 	| { kind: "repos.disconnect"; repo: string }
+	| { kind: "repos.resume"; repo: string }
 	| {
 			kind: "repos.set";
 			repo: string;
@@ -33,12 +42,17 @@ export type SetupCommand =
 			stepBackAfterRounds?: number | null;
 			panelId?: string | null;
 			gate?: GateLevel;
+			gateMode?: (typeof GATE_MODES)[number];
+			noVerdict?: (typeof NO_VERDICT_POLICIES)[number];
 			agentFiles?: boolean;
 			inlineSuggestions?: boolean;
 			reviewSwitches?: ReviewSwitchesUpdate;
 			escalation?: EscalationSetting | null;
 			crossFamilyReview?: CrossFamilySetting | null;
 			autoApproveOnPass?: boolean;
+			steward?: boolean;
+			pauseOnRedMain?: boolean;
+			descriptionRulesBlock?: boolean;
 	  }
 	| { kind: "panel"; repo?: string; panelId?: string }
 	| { kind: "panel.roles" }
@@ -65,6 +79,7 @@ export type SetupCommand =
 			reasoningEffort?: ReasoningEffort;
 			systemPrompt?: string;
 			pathScope?: { include: string[]; exclude: string[] } | null;
+			fallbacks?: { provider: string; modelId: string }[] | null;
 	  }
 	| {
 			kind: "panel.orchestrator";
@@ -115,6 +130,18 @@ function gateLevel(value: string | undefined): GateLevel | undefined {
 	return value as GateLevel;
 }
 
+/** A flag whose value must be one of `allowed`. */
+function oneOf<T extends string>(
+	flag: string,
+	allowed: readonly T[],
+	value: string | undefined,
+): T | undefined {
+	if (value === undefined) return undefined;
+	if (!(allowed as readonly string[]).includes(value))
+		throw new UsageError(`--${flag} must be one of ${allowed.join(", ")}`);
+	return value as T;
+}
+
 /** `--trusted-bots a[bot],b[bot]`, or `none` to trust none; the server checks each login. */
 function trustedBotsFlag(value: string | undefined): string[] | null | undefined {
 	if (value === undefined) return undefined;
@@ -127,6 +154,30 @@ function trustedBotsFlag(value: string | undefined): string[] | null | undefined
 	return logins;
 }
 
+/** `repos [--connectable [--query] [--owner] [--limit]]`. */
+function parseRepoList(r: Reader): SetupCommand {
+	const raw = r.flag("limit");
+	const limit = raw === undefined ? undefined : Number(raw);
+	if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > MAX_CONNECTABLE)) {
+		throw new UsageError(`--limit must be a whole number from 1 to ${MAX_CONNECTABLE}`);
+	}
+	return {
+		kind: "repos",
+		connectable: r.bool("connectable"),
+		query: r.flag("query"),
+		owner: r.flag("owner"),
+		limit,
+	};
+}
+
+/** `repos setup <owner/name> [--cost] [--quality] [--max-auto-rounds]`. */
+function parseRepoSetup(args: string[], r: Reader): SetupCommand {
+	const rounds = roundsFlag(r, "max-auto-rounds", 1, "none");
+	if (rounds === null) throw new UsageError("--max-auto-rounds takes a number for setup");
+	const [cost, quality] = [goalLevel(r, "cost"), goalLevel(r, "quality")];
+	return { kind: "repos.setup", repo: repoArg(args[0]), cost, quality, maxAutoRounds: rounds };
+}
+
 export function parseRepos(
 	sub: string | undefined,
 	args: string[],
@@ -135,11 +186,17 @@ export function parseRepos(
 	noExtra(sub === undefined ? args : args.slice(1));
 	switch (sub) {
 		case undefined:
-			return { kind: "repos", connectable: r.bool("connectable") };
+			return parseRepoList(r);
 		case "connect":
 			return { kind: "repos.connect", repo: repoArg(args[0]) };
+		case "readiness":
+			return { kind: "repos.readiness", repo: repoArg(args[0]) };
+		case "setup":
+			return parseRepoSetup(args, r);
 		case "disconnect":
 			return { kind: "repos.disconnect", repo: repoArg(args[0]) };
+		case "resume":
+			return { kind: "repos.resume", repo: repoArg(args[0]) };
 		case "set": {
 			const panel = r.flag("panel");
 			return {
@@ -152,12 +209,17 @@ export function parseRepos(
 				stepBackAfterRounds: roundsFlag(r, "step-back-after-rounds", 0, "default"),
 				panelId: panel === "none" ? null : panel,
 				gate: gateLevel(r.flag("gate")),
+				gateMode: oneOf("gate-mode", GATE_MODES, r.flag("gate-mode")),
+				noVerdict: oneOf("no-verdict", NO_VERDICT_POLICIES, r.flag("no-verdict")),
 				inlineSuggestions: onOff("inline-suggestions", r.flag("inline-suggestions")),
 				agentFiles: onOff("agent-files", r.flag("agent-files")),
 				reviewSwitches: switchesFlag(r.flag("switches")),
 				escalation: escalationFlag(r),
 				crossFamilyReview: crossFamilyFlag(r),
 				autoApproveOnPass: onOff("auto-approve", r.flag("auto-approve")),
+				steward: onOff("steward", r.flag("steward")),
+				pauseOnRedMain: onOff("pause-on-red-main", r.flag("pause-on-red-main")),
+				descriptionRulesBlock: onOff("description-rules", r.flag("description-rules")),
 			};
 		}
 		case "switches":
@@ -212,6 +274,42 @@ function parseAddReviewer(r: Reader): SetupCommand {
 	};
 }
 
+/**
+ * `--fallbacks provider/model,provider/model` in order, `auto` to choose them
+ * from the panel's other providers, or `none` to turn fallback off. The
+ * provider is the text before a model's first slash.
+ */
+export function fallbacksFlag(
+	value: string | undefined,
+): { provider: string; modelId: string }[] | null | undefined {
+	if (value === undefined) return undefined;
+	if (value === "auto") return null;
+	if (value === "none") return [];
+	return value.split(",").map((entry) => {
+		const at = entry.indexOf("/");
+		if (at <= 0 || at === entry.length - 1)
+			throw new UsageError(
+				`--fallbacks takes provider/model entries, auto or none; got "${entry}"`,
+			);
+		return { provider: entry.slice(0, at).trim(), modelId: entry.slice(at + 1).trim() };
+	});
+}
+
+function parseUpdateMember(r: Reader): SetupCommand {
+	return {
+		kind: "panel.updateMember",
+		agentId: r.reviewerId(),
+		name: r.flag("name"),
+		instructions: r.flag("instructions"),
+		provider: r.flag("provider"),
+		modelId: r.flag("model"),
+		reasoningEffort: r.effort(),
+		systemPrompt: r.flag("prompt"),
+		pathScope: pathScopeFlag(r),
+		fallbacks: fallbacksFlag(r.flag("fallbacks")),
+	};
+}
+
 /** `args` is what follows `panel`: a subcommand, which takes no positionals. */
 export function parsePanel(args: string[], r: Reader): SetupCommand | PanelPlanCommand {
 	const [sub, ...extra] = args;
@@ -236,17 +334,7 @@ export function parsePanel(args: string[], r: Reader): SetupCommand | PanelPlanC
 				agentId: r.reviewerId(),
 			};
 		case "update-member":
-			return {
-				kind: "panel.updateMember",
-				agentId: r.reviewerId(),
-				name: r.flag("name"),
-				instructions: r.flag("instructions"),
-				provider: r.flag("provider"),
-				modelId: r.flag("model"),
-				reasoningEffort: r.effort(),
-				systemPrompt: r.flag("prompt"),
-				pathScope: pathScopeFlag(r),
-			};
+			return parseUpdateMember(r);
 		case "orchestrator":
 			return {
 				kind: "panel.orchestrator",

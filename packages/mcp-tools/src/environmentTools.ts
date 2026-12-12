@@ -14,6 +14,7 @@ import type {
 } from "../../client/src/apiTypes";
 import { READ_RECOVERY, RULE_RECOVERY } from "./agentAppRecovery";
 import { repo, tool } from "./define";
+import { machineArg } from "./machineTools";
 
 const startupService = z.object({
 	name: z.string().describe("Short service identifier, e.g. dev or db"),
@@ -21,12 +22,20 @@ const startupService = z.object({
 	readyUrl: z.string().optional().describe("Optional http(s) health-check URL"),
 });
 
+const previewDatabase = z
+	.object({
+		seedCommand: z.string().optional().describe("Run once the database is up, before the task"),
+	})
+	.describe("A Postgres 18 database inside each run's machine; DATABASE_URL is set");
+
 const environmentView = z.object({
 	repo: z.string(),
 	setupCommand: z.string().nullable(),
 	verifyCommands: z.array(z.string()),
 	startupServices: z.array(startupService),
 	defaultHost: z.enum(TASK_HOSTS),
+	machine: machineArg.nullable().optional(),
+	previewDatabase: previewDatabase.nullable().optional(),
 	updatedAt: z.number().nullable(),
 });
 
@@ -35,6 +44,12 @@ const secretView = z.object({
 	name: z.string(),
 	scope: z.enum(["account", "repo"]),
 	repo: z.string().nullable(),
+	exposure: z
+		.enum(["env", "egress"])
+		.describe(
+			"egress: the value never enters the machine, only request headers to its hosts; env: the value is in the variable and redacted from everything the run writes",
+		),
+	hosts: z.array(z.string()).describe("Hosts an egress secret may be sent to; empty for env"),
 	updatedAt: z.number(),
 });
 
@@ -43,7 +58,7 @@ export const ENVIRONMENT_TOOLS = [
 		name: "get_environment",
 		title: "Get repository environment",
 		description:
-			"Use it to inspect a repository's configured setup command, verification commands, startup services, default execution host (local or cloud), and the names of available Zero-Trust secrets (values are never returned).",
+			"Use it to inspect a repository's configured setup command, verification commands, startup services, preview database, default execution host (local or cloud), and the names of available Zero-Trust secrets (values are never returned).",
 		input: { repo },
 		output: {
 			environment: environmentView,
@@ -57,7 +72,7 @@ export const ENVIRONMENT_TOOLS = [
 		name: "set_environment",
 		title: "Set repository environment",
 		description:
-			"Use it to configure a repository's setup command, verification commands, startup services, and default execution host (local or cloud) for local runners and cloud sandboxes. Needs the tasks:write scope. Returns { environment }.",
+			"Use it to configure a repository's setup command, verification commands, startup services, preview database, and default execution host (local or cloud) and default machine size for local runners and cloud sandboxes. Needs the tasks:write scope. Returns { environment }.",
 		input: {
 			repo,
 			setupCommand: z
@@ -84,7 +99,20 @@ export const ENVIRONMENT_TOOLS = [
 				.nullable()
 				.optional()
 				.describe(
-					"Default execution host for this repository: local or cloud; null resets to local",
+					"Default execution host for this repository: local or cloud; null resets to the deployment default (cloud where it has a cloud host)",
+				),
+			machine: machineArg
+				.nullable()
+				.optional()
+				.describe(
+					"Default machine for its tasks ({ size, gpu, provider }, see list_machines); refused with plan_required above the plan; null resets to 4gb",
+				),
+			previewDatabase: z
+				.union([z.boolean(), previewDatabase])
+				.nullable()
+				.optional()
+				.describe(
+					"A Postgres 18 database in each cloud run's machine (and a local run's, when Postgres 18 is on PATH) with DATABASE_URL set: true, or { seedCommand } to seed it before the task; false or null for none",
 				),
 		},
 		output: { environment: environmentView },
@@ -97,7 +125,7 @@ export const ENVIRONMENT_TOOLS = [
 		name: "list_secrets",
 		title: "List Zero-Trust secret names",
 		description:
-			"Use it to see which Zero-Trust environment secret names exist for the account or a repository. Secret values are encrypted at rest and never returned; add or update secret values in CodePanel Repository Settings.",
+			"Use it to see which Zero-Trust environment secrets exist for the account or a repository: name, scope, exposure (egress or env) and hosts. Values are encrypted at rest and never returned. Adding or changing a secret is browser-only (CodePanel Repository Settings, so a value never passes through an agent's context); an agent cannot set one. Recommend egress: the value never enters the machine and CodePanel adds it to request headers only for the listed hosts.",
 		input: { repo: repo.optional() },
 		output: { secrets: z.array(secretView) },
 		writes: false,

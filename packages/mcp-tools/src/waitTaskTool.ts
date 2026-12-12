@@ -1,4 +1,14 @@
-/** Follow a delegated task in the same stdio conversation, including automatic retries. */
+/**
+ * Hearing back from a task in any MCP client. A client with the tasks
+ * extension (Claude Code) gets the run's report on its own
+ * (apps/api/src/mcp/tasks.ts). Every other client (the Claude desktop app,
+ * ChatGPT, Gemini, an IDE) has no way to be woken by a server, so the
+ * session that started the work follows it: start_task, delegate_task and
+ * retry_task answer with a nextAction naming wait_for_task, which blocks
+ * while the conversation is open and returns the report when the task
+ * ends. A session that comes back later reads the same report from
+ * get_task's task.report.
+ */
 import { z } from "zod";
 import { waitForTask } from "../../client/src/waitTask";
 import { TASK_RECOVERY } from "./agentAppRecovery";
@@ -56,7 +66,7 @@ export const WAIT_TASK_TOOLS = [
 			return {
 				status: waited.status,
 				task: compactTask(task),
-				taskUrl: taskUrl(task.id, c.siteOrigin),
+				taskUrl: taskUrl(task.id),
 				...(task.report ? { report: task.report } : {}),
 				waitedMs: waited.waitedMs,
 			};

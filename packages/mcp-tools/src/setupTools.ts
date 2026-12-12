@@ -65,7 +65,7 @@ export const SETUP_TOOLS = [
 		name: "get_setup_status",
 		title: "Get setup status",
 		description:
-			"Use it to check that the account is set up for agent runs, before a run or from a repository's doctor command. Test-calls each piece (every provider key, the Cloudflare AI Gateway token, stored keys per provider, each connected repository's GitHub App and optional runner key; at most once per 30 seconds, live: false reads the saved lines without calling) and returns checks[] with a stable id, status (pass|fail|warn|manual|attested|unchecked|skipped), detail and the exact fix, plus providers[] with each provider's mode (gateway_stored_key, gateway_own_key, direct_own_key, refused, none), ready and nextAction. A fix with fixIn browser holds a secret: tell the owner, do not try it. Never returns a key or token.",
+			"Check account settings for agent runs. Use get_review_readiness for automatic PR reviews. Test-calls each piece (every provider key, the Cloudflare AI Gateway token, stored keys per provider, each connected repository's GitHub App and optional runner key; at most once per 30 seconds, live: false reads the saved lines without calling) and returns checks[] with a stable id, status (pass|fail|warn|manual|attested|unchecked|skipped), detail and the exact fix, plus providers[] with each provider's mode (gateway_stored_key, gateway_own_key, direct_own_key, refused, none), ready and nextAction. A fix with fixIn browser holds a secret: tell the owner, do not try it. Never returns a key or token.",
 		input: {
 			live: z
 				.boolean()

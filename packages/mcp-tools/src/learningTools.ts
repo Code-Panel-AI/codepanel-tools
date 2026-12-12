@@ -21,7 +21,7 @@ export const LEARNING_TOOLS = [
 		name: "list_learnings",
 		title: "List learnings",
 		description:
-			"A repository's learnings, highest ref first: ref (L3), text, scope (a path prefix; empty for the whole repository) and state. state.status is active (applied to pull requests opened after it activated), candidate (state.needs says what would confirm it), off (rated down) or expired (no up for 180 days; an up re-confirms it). source drafted means the orchestrator wrote it from false positives on two or more pull requests (drafted.evidence lists them); conceded lists the disputes that activated a candidate. hits counts the findings the orchestrator dropped or demoted because of it. A learning the code contradicts is turned off with rate_learning down.",
+			"A repository's learnings, highest ref first: ref (L3), text, scope (a path prefix; empty for the whole repository), mode (observe or enforce), modePinned, observed (hits and verified PRs), and state. New learnings start in observe mode, logging hits without dropping findings until observed hits on two PRs are independently verified, and retire after 90 days with no hits. A learning the code contradicts is turned off with rate_learning down.",
 		input: { repo },
 		writes: false,
 		run: (c, a) => c.listLearnings(a.repo),
@@ -30,7 +30,7 @@ export const LEARNING_TOOLS = [
 		name: ADD_LEARNING_TOOL,
 		title: "Add learning",
 		description:
-			'Record a learning: one short fact about this repository that would stop reviewers from repeating a wrong finding, e.g. "In convex/reviews/, renew() extends the lease before any write". At most 500 characters, one paragraph; give scope as a path prefix when it holds only there. Added by an agent, it is a candidate until a person confirms it or another identity confirms it on another pull request, and it never applies to the pull request it came from. Same as commenting /remember on the pull request. Returns its ref.',
+			'Record a learning: one short fact about this repository that would stop reviewers from repeating a wrong finding, e.g. "In convex/reviews/, renew() extends the lease before any write". Starts in observe mode (logging hypothetical hits without altering findings) until independently verified across two pull requests, and never applies to the PR it came from. Same as commenting /remember on the PR. Returns its ref.',
 		input: {
 			repo,
 			text: z.string().min(1).max(500).describe("The fact, specific enough to check against code"),
@@ -49,14 +49,22 @@ export const LEARNING_TOOLS = [
 		name: RATE_LEARNING_TOOL,
 		title: "Rate learning",
 		description:
-			"Confirm (up) or turn off (down) a learning by its ref, e.g. L3, as named in a review's Learnings line or list_learnings. Any down turns it off at once; give a reason and a one-sentence note saying what in the code contradicts it. Rating again replaces your earlier rating. Same as commenting /feedback L3 up|down on a pull request.",
+			"Confirm (up), turn off (down), or pin/set mode (observe|enforce) on a learning by its ref, e.g. L3. Any down turns it off at once; give a reason and a one-sentence note saying what in the code contradicts it. Pass mode='observe' with pin=true to keep a rule in observe mode (agents cannot promote directly to enforce).",
 		input: {
 			repo,
 			ref: z
 				.string()
 				.regex(/^[Ll]\d+$/)
 				.describe('The learning, e.g. "L3"'),
-			rating: z.enum(["up", "down"]),
+			rating: z.enum(["up", "down"]).optional(),
+			mode: z
+				.enum(["observe", "enforce"])
+				.optional()
+				.describe("Pin/set mode (`observe` keeps logging without enforcing)"),
+			pin: z
+				.boolean()
+				.optional()
+				.describe("When setting mode, lock out auto-promotion (default true)"),
 			reason: z
 				.string()
 				.optional()
@@ -71,6 +79,31 @@ export const LEARNING_TOOLS = [
 		},
 		writes: true,
 		idempotent: true,
-		run: (c, a) => c.rateLearning(a),
+		run: async (c, a) => {
+			if (!a.rating && !a.mode) {
+				throw new Error("Provide `rating` (up|down), `mode` (observe|enforce), or both.");
+			}
+			const rated = a.rating
+				? await c.rateLearning({
+						repo: a.repo,
+						ref: a.ref,
+						rating: a.rating,
+						reason: a.reason,
+						note: a.note,
+						pr: a.pr,
+						agent: a.agent,
+					})
+				: undefined;
+			const modeSet = a.mode
+				? await c.setLearningMode({
+						repo: a.repo,
+						ref: a.ref,
+						mode: a.mode,
+						pin: a.pin,
+						reason: a.note ?? a.reason,
+					})
+				: undefined;
+			return { ...(rated ?? {}), ...(modeSet ?? {}) };
+		},
 	}),
 ];

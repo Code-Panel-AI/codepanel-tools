@@ -62,6 +62,13 @@ export function formatReviews(r: AdminReviews): string {
 		`Not posted to GitHub: ${r.publishErrors.count}`,
 		...list("Unposted", r.publishErrors.rows, r.publishErrors.count, failedLine),
 		`Round time over ${d.rounds} rounds: p50 ${duration(d.p50Ms)}, p95 ${duration(d.p95Ms)}; ${d.fallbacks} consolidation fallback(s)`,
+		`Reviewer problem reports, last ${r.windowDays} days: ${r.seatProblems.total}${r.seatProblems.truncated ? "+" : ""} (${counts(r.seatProblems.byKind)})`,
+		...list(
+			"Newest reports",
+			r.seatProblems.rows,
+			r.seatProblems.total,
+			(x) => `${pr(x)}  ${x.model}  ${x.kind}`,
+		),
 		"Add --json for the full report.",
 	].join("\n");
 }

@@ -61,8 +61,8 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						/** ISO 8601 time */
-						deletionRequestedAt: string;
+						/** Epoch milliseconds */
+						deletionRequestedAt: number;
 						/** What could not be cleaned up, such as webhooks left on repositories */
 						left: (string)[];
 						/** The call to make next, or what to do with the result */
@@ -105,8 +105,8 @@ export interface paths {
 						shareModelStats: boolean;
 						/** default while the account never chose */
 						source: "default" | "set";
-						/** When the published numbers next follow this setting, ISO 8601 */
-						appliesAt: string;
+						/** When the published numbers next follow this setting */
+						appliesAt: number;
 					} };
 				};
 				default: {
@@ -149,15 +149,98 @@ export interface paths {
 							shareModelStats: boolean;
 							/** default while the account never chose */
 							source: "default" | "set";
-							/** When the published numbers next follow this setting, ISO 8601 */
-							appliesAt: string;
+							/** When the published numbers next follow this setting */
+							appliesAt: number;
 						};
 						after: {
 							shareModelStats: boolean;
 							/** default while the account never chose */
 							source: "default" | "set";
-							/** When the published numbers next follow this setting, ISO 8601 */
-							appliesAt: string;
+							/** When the published numbers next follow this setting */
+							appliesAt: number;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/actions": {
+		/** What needs an operator, one item per problem, most urgent first, each with the call, page or owner step that fixes it */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** attention while anything is now or soon */
+						status: "ok" | "attention";
+						actions: ({
+							/** Stable while the problem lasts, e.g. "platform-key:groq" */
+							id: string;
+							/** now breaks something today, soon will if left, fyi never alerts */
+							severity: "now" | "soon" | "fyi";
+							area: "system" | "treasury" | "revenue" | "reviews" | "repos" | "models" | "quality" | "evals" | "inbox" | "agents";
+							title: string;
+							/** What it means and what breaks */
+							why: string;
+							/** Counts, ages and error text from CodePanel's own data */
+							evidence?: string;
+							action: {
+								label: string;
+								method: "POST";
+								path: string;
+								/** Fields the call sends as they are */
+								body?: Record<string, string | number>;
+								/** Body fields the caller supplies, such as reason */
+								needs?: (string)[];
+								kind: "call";
+							} | {
+								kind: "link";
+								label: string;
+								href: string;
+							} | {
+								kind: "owner";
+								label: string;
+								/** What only the owner can do */
+								steps: string;
+								/** The call to make once they have */
+								then?: {
+									label: string;
+									method: "POST";
+									path: string;
+									/** Fields the call sends as they are */
+									body?: Record<string, string | number>;
+									/** Body fields the caller supplies, such as reason */
+									needs?: (string)[];
+								};
+							};
+						})[];
+						counts: {
+							now: number;
+							soon: number;
+							fyi: number;
 						};
 					} };
 				};
@@ -196,7 +279,64 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
-						[key: string]: unknown;
+						runs: {
+							days: number;
+							total: number;
+							failed: number;
+							usd: number;
+							capped: boolean;
+							perDay: ({
+								day: string;
+								started: number;
+								failed: number;
+								usd: number;
+							})[];
+							problems: ({
+								kind: string;
+								count: number;
+							})[];
+							failures: ({
+								provider: string;
+								modelId: string;
+								errorClass: string;
+								count: number;
+							})[];
+						};
+						topAccounts: ({
+							userId: string;
+							login: string | null;
+							usd: number;
+							runs: number;
+						})[];
+						proxy: {
+							calls: number;
+							failures: number;
+							capped: boolean;
+							callsCapped: boolean;
+							failuresCapped: boolean;
+							byClass: ({
+								provider: string;
+								modelId: string;
+								errorClass: string;
+								count: number;
+							})[];
+						};
+						platformKeys: ({
+							provider: string;
+							status: "invalid" | "expired" | "rate_limited";
+							at: number;
+							listedAt: number | null;
+							dead: boolean;
+						})[];
+						events: {
+							received: number;
+							skipped: number;
+							capped: boolean;
+							reasons: ({
+								reason: string;
+								count: number;
+							})[];
+						};
 					} };
 				};
 				default: {
@@ -262,6 +402,66 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/admin/ask": {
+		/** Ask the operator console a question; it answers from the admin reads (messages, ending with the question) */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** The conversation so far, newest last; the last is the question */
+					messages: ({
+						role: "user" | "assistant";
+						/** The text; at most 4,000 characters are read */
+						content: string;
+					})[];
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** Markdown */
+						answer: string;
+						model: {
+							provider: string;
+							id: string;
+						};
+						/** The admin reads the answer used */
+						reads: ({
+							name: string;
+							args: Record<string, unknown>;
+						})[];
+						usage: {
+							inputTokens: number;
+							outputTokens: number;
+							costUsd: number | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/admin/audit": {
 		/** Operator actions, newest first (?limit up to 200) */
 		get: {
@@ -275,7 +475,19 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						entries: (Record<string, unknown>)[];
+						entries: ({
+							id: string;
+							action: "operator_added" | "operator_removed" | "admin_token_created" | "provider_balance_recorded" | "platform_models_refreshed" | "comp_granted" | "comp_revoked" | "credits_adjusted" | "budget_set" | "purchase_limit_set" | "lease_released" | "disputes_retried" | "feedback_handled" | "feedback_unhandled" | "admin_alert_tested";
+							operator: string | null;
+							targetType: "user" | "apiToken" | "provider" | "deployment" | "session" | "feedback";
+							targetId: string;
+							targetLabel: string | null;
+							reason: string;
+							before: string | null;
+							after: string | null;
+							undoOf: string | null;
+							createdAt: number;
+						})[];
 					} };
 				};
 				default: {
@@ -347,6 +559,53 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/admin/disputes/retry": {
+		/** Ask the orchestrator again for every dispute whose retries ran out (reason); cannot be undone */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Why, for the audit log; at most 500 characters */
+					reason: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						auditId: string;
+						disputes: number;
+						pullRequests: number;
+						/** More remain for the next retry */
+						truncated: boolean;
+						undoable: false;
+						undo: null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/admin/evals": {
 		/** This week's benchmark and drift runs from GitHub Actions, and what is left of the eval envelope */
 		get: {
@@ -360,7 +619,30 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
-						[key: string]: unknown;
+						configured: boolean;
+						repo: string;
+						actionsUrl: string;
+						tokenEnv: string;
+						workflows: ({
+							file: string;
+							label: string;
+							cadence: string;
+							url: string;
+							read: boolean;
+							httpStatus: number | null;
+							runs: ({
+								id: number;
+								status: string;
+								conclusion: string | null;
+								createdAt: number;
+								event: string;
+								url: string;
+							})[];
+						})[];
+						envelope: {
+							command: string;
+							note: string;
+						};
 					} };
 				};
 				default: {
@@ -400,7 +682,221 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
-						[key: string]: unknown;
+						topic: "idea" | "bug" | "pricing" | "other" | "agent" | null;
+						unhandled: {
+							count: number;
+							stale: number;
+							staleHours: number;
+							truncated: boolean;
+						};
+						rows: ({
+							id: string;
+							topic: "idea" | "bug" | "pricing" | "other" | "agent";
+							message: string;
+							email: string | null;
+							userId: string | null;
+							login: string | null;
+							client: string | null;
+							tool: string | null;
+							outcome: "gave_up" | "worked_around" | "succeeded" | null;
+							proposedFix: string | null;
+							createdAt: number;
+							handledAt: number | null;
+							handledReason: string | null;
+						})[];
+						rowsTruncated: boolean;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/inbox/groups": {
+		/** The support desk grouped by problem: a person's form message first, then longest waiting, then most reports (?status=waiting|answered|resolved|all) */
+		get: {
+			parameters: {
+				query?: {
+					status?: "waiting" | "answered" | "resolved" | "all";
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						status: "waiting" | "answered" | "resolved" | "all";
+						groups: ({
+							/** agent:<tool>:<outcome> for agents' reports, ticket:<id> for a ticket of its own */
+							key: string;
+							kind: "form" | "agent" | "api";
+							tool: string | null;
+							outcome: string | null;
+							title: string;
+							/** Reports in the group: each agent report that joined a ticket counts */
+							count: number;
+							/** Logins of the accounts that wrote, or a signed-out visitor's typed address */
+							reporters: (string)[];
+							newestAt: number;
+							/** Since when its longest-waiting ticket has waited on the desk; null when none waits */
+							oldestWaitingAt: number | null;
+							ticketIds: (string)[];
+							tickets: ({
+								id: string;
+								subject: string;
+								status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+								occurrences: number;
+								lastMessageAt: number;
+								overdue: boolean;
+							})[];
+							/** A ticket in it has waited past the 24-hour first response */
+							overdue: boolean;
+						})[];
+						counts: Record<"new" | "open" | "waiting_on_user" | "resolved" | "closed", number>;
+						/** More tickets matched than were grouped; narrow the status */
+						truncated: boolean;
+						firstResponseHours: number;
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/inbox/groups/answer": {
+		/** Reply on every waiting ticket of a group (key, body, reason, resolve), up to 50; each is emailed and audited as a single reply is */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					key: string;
+					body: string;
+					reason: string;
+					resolve?: boolean;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						key: string;
+						done: number;
+						failed: number;
+						/** Waiting tickets past the 50-ticket limit of one call; call again with the same key */
+						remaining: number;
+						results: ({
+							id: string;
+							ok: boolean;
+							auditId?: string;
+							status?: string;
+							/** Why this ticket was not changed; the others were */
+							error?: string;
+							email?: {
+								status: string;
+								note: string | null;
+								sent: number;
+							};
+							undo?: unknown;
+						})[];
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/inbox/groups/resolve": {
+		/** Resolve every waiting ticket of a group as a known issue (key, reason), up to 50, without a reply; each is audited with its undo */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					key: string;
+					reason: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						key: string;
+						done: number;
+						failed: number;
+						/** Waiting tickets past the 50-ticket limit of one call; call again with the same key */
+						remaining: number;
+						results: ({
+							id: string;
+							ok: boolean;
+							auditId?: string;
+							status?: string;
+							/** Why this ticket was not changed; the others were */
+							error?: string;
+							email?: {
+								status: string;
+								note: string | null;
+								sent: number;
+							};
+							undo?: unknown;
+						})[];
+						nextAction: string;
+						undo: string;
 					} };
 				};
 				default: {
@@ -566,8 +1062,36 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
-						platformKeys: (Record<string, unknown>)[];
-						[key: string]: unknown;
+						days: (string)[];
+						providers: ({
+							provider: string;
+							name: string;
+							offered: number;
+							fetchedAt: number | null;
+							lastError: string | null;
+							lastErrorAt: number | null;
+							keyBlock?: "invalid" | "expired";
+						})[];
+						models: ({
+							provider: string;
+							modelId: string;
+							offered: boolean;
+							calls: number;
+							platformCalls: number;
+							costUsd: number;
+							platformCostUsd: number;
+							unpricedCalls: number;
+							parseFailures: number;
+							retries: number;
+							p50Ms: number | null;
+							p95Ms: number | null;
+						})[];
+						platformKeys: ({
+							provider: string;
+							name: string;
+							keySet: boolean;
+							offered: boolean;
+						})[];
 					} };
 				};
 				default: {
@@ -644,7 +1168,13 @@ export interface paths {
 			requestBody?: never;
 			responses: {
 				200: {
-					content: { "application/json": (Record<string, unknown>)[] };
+					content: { "application/json": ({
+						userId: string;
+						githubUsername: string | null;
+						githubAvatarUrl: string | null;
+						note: string | null;
+						addedAt: number;
+					})[] };
 				};
 				default: {
 					content: { "application/json": {
@@ -753,11 +1283,315 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: ({
-							area: string;
+							area: "system" | "treasury" | "revenue" | "reviews" | "repos" | "models" | "quality" | "evals" | "inbox" | "agents";
 							problem: string;
-							[key: string]: unknown;
+							path: string;
 						})[];
-						[key: string]: unknown;
+						figures: {
+							days: number;
+							signups: number;
+							reviews: number;
+							failedReviews: number;
+							platformCostUsd: number;
+							creditsSoldUsd: number;
+						};
+						newestUsers: ({
+							userId: string;
+							login: string | null;
+							createdAt: number;
+							plan: "paid" | "comp" | "none";
+						})[];
+						actions: {
+							/** attention while anything is now or soon */
+							status: "ok" | "attention";
+							actions: ({
+								/** Stable while the problem lasts, e.g. "platform-key:groq" */
+								id: string;
+								/** now breaks something today, soon will if left, fyi never alerts */
+								severity: "now" | "soon" | "fyi";
+								area: "system" | "treasury" | "revenue" | "reviews" | "repos" | "models" | "quality" | "evals" | "inbox" | "agents";
+								title: string;
+								/** What it means and what breaks */
+								why: string;
+								/** Counts, ages and error text from CodePanel's own data */
+								evidence?: string;
+								action: {
+									label: string;
+									method: "POST";
+									path: string;
+									/** Fields the call sends as they are */
+									body?: Record<string, string | number>;
+									/** Body fields the caller supplies, such as reason */
+									needs?: (string)[];
+									kind: "call";
+								} | {
+									kind: "link";
+									label: string;
+									href: string;
+								} | {
+									kind: "owner";
+									label: string;
+									/** What only the owner can do */
+									steps: string;
+									/** The call to make once they have */
+									then?: {
+										label: string;
+										method: "POST";
+										path: string;
+										/** Fields the call sends as they are */
+										body?: Record<string, string | number>;
+										/** Body fields the caller supplies, such as reason */
+										needs?: (string)[];
+									};
+								};
+							})[];
+							counts: {
+								now: number;
+								soon: number;
+								fyi: number;
+							};
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/people": {
+		/** Accounts that joined in a window (?since=7d|30d|all, default 7d), newest first, 50 to a page (?cursor from nextCursor): how each signed in, where it was last seen, its journey and where it is stuck, with the window's funnel */
+		get: {
+			parameters: {
+				query?: {
+					since?: string;
+					cursor?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						people: ({
+							userId: string;
+							name: string;
+							email: string;
+							githubLogin: string | null;
+							avatarUrl: string | null;
+							deleting: boolean;
+							signInMethods: (string)[];
+							joinedAt: number;
+							lastSeenAt: number | null;
+							lastSeenFrom: {
+								device: string;
+								ip: string | null;
+							} | null;
+							plan: "paid" | "comp" | "none";
+							creditsUsd: number;
+							journey: ({
+								/** Independent milestones, not additive. tool_connected is a deprecated compatibility union of token_created and mcp_seen. Use the separate steps for new reports. mcp_seen includes initialization. review_completed and run_succeeded require a recorded completion time. A completed PR review does not imply publication. */
+								step: "signed_up" | "github_connected" | "repo_connected" | "key_or_credits" | "first_review" | "first_agent_run" | "tool_connected" | "token_created" | "review_completed" | "run_succeeded" | "mcp_seen";
+								/** Present only for tool_connected. Use token_created and mcp_seen separately. */
+								deprecated?: true;
+								at: number | null;
+								detail?: string;
+							})[];
+							stuckAt: string | null;
+						})[];
+						nextCursor: string | null;
+						funnel: {
+							since: number | null;
+							signedUp: number;
+							steps: ({
+								/** Independent milestones, not additive. tool_connected is a deprecated compatibility union of token_created and mcp_seen. Use the separate steps for new reports. mcp_seen includes initialization. review_completed and run_succeeded require a recorded completion time. A completed PR review does not imply publication. */
+								step: "signed_up" | "github_connected" | "repo_connected" | "key_or_credits" | "first_review" | "first_agent_run" | "tool_connected" | "token_created" | "review_completed" | "run_succeeded" | "mcp_seen";
+								/** Present only for tool_connected. Use token_created and mcp_seen separately. */
+								deprecated?: true;
+								label: string;
+								reached: number;
+							})[];
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/people/{userId}": {
+		/** One account by id (or GitHub login): its row, recent sign-ins, repositories, keys, tokens and MCP clients, 30 days of activity counts, and its account controls (plan, credits, budget, audit) */
+		get: {
+			parameters: {
+				query?: never;
+				path: {
+					userId: string;
+				};
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						person: {
+							userId: string;
+							name: string;
+							email: string;
+							githubLogin: string | null;
+							avatarUrl: string | null;
+							deleting: boolean;
+							signInMethods: (string)[];
+							joinedAt: number;
+							lastSeenAt: number | null;
+							lastSeenFrom: {
+								device: string;
+								ip: string | null;
+							} | null;
+							plan: "paid" | "comp" | "none";
+							creditsUsd: number;
+							journey: ({
+								/** Independent milestones, not additive. tool_connected is a deprecated compatibility union of token_created and mcp_seen. Use the separate steps for new reports. mcp_seen includes initialization. review_completed and run_succeeded require a recorded completion time. A completed PR review does not imply publication. */
+								step: "signed_up" | "github_connected" | "repo_connected" | "key_or_credits" | "first_review" | "first_agent_run" | "tool_connected" | "token_created" | "review_completed" | "run_succeeded" | "mcp_seen";
+								/** Present only for tool_connected. Use token_created and mcp_seen separately. */
+								deprecated?: true;
+								at: number | null;
+								detail?: string;
+							})[];
+							stuckAt: string | null;
+						};
+						signIns: ({
+							at: number;
+							lastActiveAt: number;
+							device: string;
+							ip: string | null;
+						})[];
+						repos: ({
+							fullName: string;
+							connectedAt: number;
+							active: boolean;
+						})[];
+						keys: ({
+							provider: string;
+							addedAt: number;
+							status: string;
+						})[];
+						tokens: ({
+							name: string;
+							createdAt: number;
+							lastUsedAt: number | null;
+							revoked: boolean;
+							expiresAt: number | null;
+						})[];
+						tools: ({
+							client: string;
+							version: string;
+							firstSeenAt: number;
+							lastSeenAt: number;
+							requests: number;
+						})[];
+						activity: {
+							days: number;
+							reviews: number;
+							lastReviewAt: number | null;
+							agentRuns: number;
+							lastAgentRunAt: number | null;
+							feedback: number;
+							tickets: number;
+						};
+						account: {
+							user: {
+								userId: string;
+								login: string | null;
+								avatarUrl: string | null;
+								createdAt: number;
+								deleting: boolean;
+								plan: "paid" | "comp" | "none";
+								creditsUsd: number;
+							};
+							subscription: {
+								status: string;
+								currentPeriodEnd: number;
+								cancelAtPeriodEnd: boolean;
+							} | null;
+							comp: {
+								until: number | null;
+								current: boolean;
+							} | null;
+							credits: {
+								allowanceUsd: number;
+								topupUsd: number;
+								starterGranted: boolean;
+								transactions: ({
+									id: string;
+									kind: "allowance_reset" | "topup" | "usage" | "adjustment" | "clawback" | "starter" | "sandbox";
+									deltaUsd: number;
+									createdAt: number;
+								})[];
+							};
+							budget: {
+								source: "default" | "custom" | "none";
+								limitUsd: number | null;
+								ownKeyUsd: number;
+								platformUsd: number;
+							};
+							purchaseLimit: {
+								source: "plan" | "new" | "custom";
+								limitUsd: number;
+								roomUsd: number;
+							} | null;
+							repos: ({
+								fullName: string;
+								active: boolean;
+								monthUsd: number;
+							})[];
+							reposPartial: boolean;
+							audit: ({
+								id: string;
+								action: "operator_added" | "operator_removed" | "admin_token_created" | "provider_balance_recorded" | "platform_models_refreshed" | "comp_granted" | "comp_revoked" | "credits_adjusted" | "budget_set" | "purchase_limit_set" | "lease_released" | "disputes_retried" | "feedback_handled" | "feedback_unhandled" | "admin_alert_tested";
+								operator: string | null;
+								targetType: "user" | "apiToken" | "provider" | "deployment" | "session" | "feedback";
+								targetId: string;
+								targetLabel: string | null;
+								reason: string;
+								before: string | null;
+								after: string | null;
+								undoOf: string | null;
+								createdAt: number;
+								undoable: boolean;
+							})[];
+						};
 					} };
 				};
 				default: {
@@ -795,7 +1629,88 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
-						[key: string]: unknown;
+						asOf: number | null;
+						days: number;
+						since: number | null;
+						repos: number;
+						findings: number;
+						unattributed: number;
+						truncated: boolean;
+						minSample: number;
+						stuckHours: number;
+						overall: {
+							reported: number;
+							fixed: number;
+							verified: {
+								truePositives: number;
+								falsePositives: number;
+								sample: number;
+								precision: number | null;
+								interval: {
+									low: number;
+									high: number;
+								} | null;
+							};
+						};
+						models: {
+							rows: ({
+								model: string;
+								provider: string;
+								modelId: string;
+								reported: number;
+								fixed: number;
+								dismissed: number;
+								dismissedByReason: {
+									false_positive: number;
+									wrong_location: number;
+									not_worth_fixing: number;
+									duplicate: number;
+									deferred: number;
+									other: number;
+									unspecified: number;
+								};
+								up: number;
+								down: number;
+								upFromAgents: number;
+								downFromAgents: number;
+								verified: {
+									truePositives: number;
+									falsePositives: number;
+									sample: number;
+									precision: number | null;
+									interval: {
+										low: number;
+										high: number;
+									} | null;
+								};
+							})[];
+							truncated: boolean;
+						};
+						disputes: {
+							opened: number;
+							disputers: number;
+							withdrawn: number;
+							upheld: number;
+							revised: number;
+							closed: number;
+							pending: number;
+							waiting: number;
+							stuck: number;
+							exhausted?: number;
+						};
+						learnings: {
+							created: number;
+							drafted: number;
+							ratedUp: number;
+							ratedDown: number;
+							turnedOff: number;
+							active: number;
+							total: number;
+							observing?: number;
+							observedHits?: number;
+							verifiedObservedHits?: number;
+							retired?: number;
+						};
 					} };
 				};
 				default: {
@@ -833,7 +1748,42 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
-						[key: string]: unknown;
+						counts: {
+							total: number;
+							truncated: boolean;
+							byHealth: ({
+								health: "disconnected" | "no_events" | "paused" | "commands_only" | "no_status" | "live";
+								count: number;
+							})[];
+						};
+						statusRefused: {
+							count: number;
+							missingPermission: number;
+							truncated: boolean;
+							rows: ({
+								repoId: string;
+								repo: string;
+								owner: string;
+								login: string | null;
+								state: "missing_permission" | "refused";
+								httpStatus: number | null;
+								since: number;
+							})[];
+						};
+						installations: {
+							count: number;
+							truncated: boolean;
+							rows: ({
+								installationId: number;
+								owner: string;
+								repoCount: number;
+								repos: ({
+									repoId: string;
+									fullName: string;
+									health: "disconnected" | "no_events" | "paused" | "commands_only" | "no_status" | "live";
+								})[];
+							})[];
+						};
 					} };
 				};
 				default: {
@@ -871,12 +1821,114 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
+						windowDays: number;
+						subscriptions: {
+							snapshotAsOf: number | null;
+							figures: {
+								mrrUsd: number;
+								active: number;
+								trialing: number;
+								pastDue: number;
+								cancelling: number;
+								started: number;
+								churned: number;
+							};
+							truncated: boolean;
+							pastDue: ({
+								userId: string;
+								login: string | null;
+								status: string;
+								currentPeriodEnd: number;
+								cancelAtPeriodEnd: boolean;
+								since: number;
+							})[];
+							cancelling: ({
+								userId: string;
+								login: string | null;
+								status: string;
+								currentPeriodEnd: number;
+								cancelAtPeriodEnd: boolean;
+								since: number;
+							})[];
+							started: ({
+								userId: string;
+								login: string | null;
+								status: string;
+								currentPeriodEnd: number;
+								cancelAtPeriodEnd: boolean;
+								since: number;
+							})[];
+							churned: ({
+								userId: string;
+								login: string | null;
+								status: string;
+								currentPeriodEnd: number;
+								cancelAtPeriodEnd: boolean;
+								since: number;
+							})[];
+						};
+						comps: {
+							current: number;
+							lapsed: number;
+							truncated: boolean;
+							rows: ({
+								userId: string;
+								login: string | null;
+								reason: string;
+								until: number | null;
+								current: boolean;
+								createdAt: number;
+							})[];
+						};
+						credits: {
+							topups: {
+								checkoutCount: number;
+								checkoutUsd: number;
+								autoReloadCount: number;
+								autoReloadUsd: number;
+								truncated: boolean;
+							};
+							clawbacks: {
+								takenUsd: number;
+								returnedUsd: number;
+								truncated: boolean;
+								rows: ({
+									chargeId: string | null;
+									userId: string;
+									login: string | null;
+									takenUsd: number;
+									returnedUsd: number;
+									lastAt: number;
+								})[];
+							};
+						};
+						autoReloadOff: {
+							byReason: ({
+								reason: "card_declined" | "authentication_required" | "no_payment_method" | "payment_failed" | "disputed" | "stalled" | "billing_error";
+								count: number;
+							})[];
+							truncated: boolean;
+							rows: ({
+								userId: string;
+								login: string | null;
+								reason: "card_declined" | "authentication_required" | "no_payment_method" | "payment_failed" | "disputed" | "stalled" | "billing_error";
+								offAt: number;
+							})[];
+						};
+						disputes: {
+							open: number;
+							truncated: boolean;
+							rows: ({
+								userId: string;
+								login: string | null;
+								charges: number;
+							})[];
+						};
 						billing: {
 							configured: boolean;
 							testMode: boolean;
 							dashboardUrl: string;
 						};
-						[key: string]: unknown;
 					} };
 				};
 				default: {
@@ -914,7 +1966,134 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
-						[key: string]: unknown;
+						windowDays: number;
+						recentHours: number;
+						leaseMinutes: number;
+						running: {
+							count: number;
+							stuck: number;
+							truncated: boolean;
+							rows: ({
+								sessionId: string;
+								userId: string;
+								login: string | null;
+								repo: string | null;
+								prNumber: number | null;
+								prUrl: string | null;
+								status: string;
+								kind: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit" | "timed_out" | "error" | null;
+								round: number | null;
+								createdAt: number;
+								updatedAt: number;
+								completedAt: number | null;
+								leased: boolean;
+								stuck: boolean;
+								costUsd: number | null;
+							})[];
+						};
+						recent: {
+							faults: number;
+							completed: number;
+							failureRate: number | null;
+							truncated: boolean;
+						};
+						failures: {
+							total: number;
+							truncated: boolean;
+							byKind: ({
+								code: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit" | "timed_out" | "error";
+								count: number;
+							})[];
+							recentByKind: ({
+								code: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit" | "timed_out" | "error";
+								count: number;
+							})[];
+							rows: ({
+								sessionId: string;
+								userId: string;
+								login: string | null;
+								repo: string | null;
+								prNumber: number | null;
+								prUrl: string | null;
+								status: string;
+								kind: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit" | "timed_out" | "error" | null;
+								round: number | null;
+								createdAt: number;
+								updatedAt: number;
+								completedAt: number | null;
+								leased: boolean;
+								stuck: boolean;
+								costUsd: number | null;
+							})[];
+						};
+						publishErrors: {
+							count: number;
+							truncated: boolean;
+							rows: ({
+								sessionId: string;
+								userId: string;
+								login: string | null;
+								repo: string | null;
+								prNumber: number | null;
+								prUrl: string | null;
+								status: string;
+								kind: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit" | "timed_out" | "error" | null;
+								round: number | null;
+								createdAt: number;
+								updatedAt: number;
+								completedAt: number | null;
+								leased: boolean;
+								stuck: boolean;
+								costUsd: number | null;
+							})[];
+						};
+						refusals: {
+							total: number;
+							accounts: number;
+							truncated: boolean;
+							byCode: ({
+								code: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit";
+								count: number;
+							})[];
+							rows: ({
+								userId: string;
+								login: string | null;
+								repo: string | null;
+								prNumber: number;
+								prUrl: string | null;
+								code: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit";
+								createdAt: number;
+							})[];
+						};
+						durations: {
+							rounds: number;
+							p50Ms: number | null;
+							p95Ms: number | null;
+							fallbacks: number;
+							truncated: boolean;
+						};
+						/** What reviewers said was wrong with their input (REVIEW_SEAT_PROBLEMS); empty while no round runs with it on */
+						seatProblems: {
+							total: number;
+							truncated: boolean;
+							byKind: ({
+								code: "missing_file" | "truncated_input" | "tool_failed" | "conflicting_instructions" | "other";
+								count: number;
+							})[];
+							rows: ({
+								id: string;
+								sessionId: string;
+								userId: string;
+								login: string | null;
+								repo: string | null;
+								prNumber: number | null;
+								prUrl: string | null;
+								round: number | null;
+								model: string;
+								kind: "missing_file" | "truncated_input" | "tool_failed" | "conflicting_instructions" | "other";
+								createdAt: number;
+							})[];
+						};
 					} };
 				};
 				default: {
@@ -1037,13 +2216,341 @@ export interface paths {
 						status: "ok" | "attention";
 						problems: (string)[];
 						commit: string | null;
-						jobs: (Record<string, unknown>)[];
-						checks: (Record<string, unknown>)[];
-						platformKeys: (Record<string, unknown>)[];
+						jobs: ({
+							job: string;
+							label: string;
+							hourUTC: number;
+							minuteUTC: number;
+							runs: "daily" | "minute" | "none";
+							state: "ok" | "failed" | "late" | "never" | "not_wired";
+							finishedAt: number | null;
+							lastOkAt: number | null;
+							detail: string | null;
+						})[];
+						checks: ({
+							id: string;
+							label: string;
+							envNames: (string)[];
+							on: boolean;
+							required: boolean;
+						})[];
+						platformKeys: ({
+							provider: string;
+							name: string;
+							keySet: boolean;
+							offered: boolean;
+						})[];
 						configProblems: (string)[];
-						alerts: Record<string, unknown>;
-						learningDraftFailures: (Record<string, unknown>)[];
-						[key: string]: unknown;
+						alerts: {
+							lastSent: {
+								at: number;
+								kind: "problems" | "allClear" | "test";
+								status: "ok" | "attention";
+								problemCount: number;
+							} | null;
+							lastAttempt: {
+								at: number;
+								kind: "problems" | "allClear" | "test";
+								ok: boolean;
+								error: string | null;
+							} | null;
+						};
+						learningDraftFailures: ({
+							id: string;
+							repo: string | null;
+							model: string;
+							kind: "incomplete" | "unreadable" | "no_answer";
+							error: string | null;
+							content: string;
+							createdAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/tickets": {
+		/** The support queue, urgent first then longest waiting (?status=waiting|all|<status>, ?assignee=me|none|<user id>) */
+		get: {
+			parameters: {
+				query?: {
+					status?: string;
+					assignee?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						statuses: ("new" | "open" | "waiting_on_user" | "resolved" | "closed")[];
+						counts: Record<"new" | "open" | "waiting_on_user" | "resolved" | "closed", number>;
+						overdue: number;
+						truncated: boolean;
+						firstResponseHours: number;
+						rows: ({
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+							/** Reports that joined it: agent reports of the same tool and outcome share one open ticket */
+							occurrences: number;
+							userId: string | null;
+							login: string | null;
+							/** A visitor's typed address; null when an account opened it */
+							email: string | null;
+							assigneeId: string | null;
+							assignee: string | null;
+							/** Waiting on the desk past the 24-hour first response */
+							overdue: boolean;
+						})[];
+						rowsTruncated: boolean;
+						status: "ok" | "attention";
+						problems: (string)[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/tickets/{id}": {
+		/** One ticket, its whole thread, and each account's login, plan and open alerts */
+		get: {
+			parameters: {
+				query?: never;
+				path: {
+					id: string;
+				};
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						ticket: {
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+							/** Reports that joined it: agent reports of the same tool and outcome share one open ticket */
+							occurrences: number;
+							userId: string | null;
+							login: string | null;
+							/** A visitor's typed address; null when an account opened it */
+							email: string | null;
+							assigneeId: string | null;
+							assignee: string | null;
+							/** Waiting on the desk past the 24-hour first response */
+							overdue: boolean;
+						};
+						messages: ({
+							id: string;
+							author: "user" | "agent" | "operator" | "system";
+							authorUserId: string | null;
+							login: string | null;
+							body: string;
+							/** An agent report's client, tool, outcome and proposed fix, as JSON */
+							detail: string | null;
+							createdAt: number;
+							emailStatus: "sent" | "skipped" | "failed" | null;
+							emailNote: string | null;
+						})[];
+						accounts: ({
+							userId: string;
+							login: string | null;
+							plan: "paid" | "comp" | "none";
+							alerts: ({
+								id: string;
+								kind: string;
+								summary: string;
+								since: number;
+							})[];
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/tickets/reply": {
+		/** Reply on a ticket (id, body, resolve); emailed to everyone on it, and the ticket then waits on them */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					id: string;
+					body: string;
+					resolve?: boolean;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						auditId: string;
+						ticket: {
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+						};
+						messageId: string;
+						email: {
+							status: "sent" | "skipped" | "failed";
+							/** not_configured, no_address, address_suppressed, unverified_address (a signed-out visitor's typed address, never emailed), email_outcome_unknown (the email step broke after the reply was saved: some may have it, do not resend), a send's error code, or partly_failed:<code> when some addresses got it */
+							note: string | null;
+							sent: number;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/admin/tickets/update": {
+		/** Change a ticket's status, priority or assignee (id, reason, any of status, priority, assigneeId: an operator's user id, me, or null) */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					id: string;
+					reason: string;
+					status?: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+					priority?: "low" | "normal" | "urgent";
+					assigneeId?: string | null;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						auditId: string;
+						ticket: {
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+						};
+						before: {
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							priority: "low" | "normal" | "urgent";
+							assigneeId: string | null;
+						};
+						after: {
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							priority: "low" | "normal" | "urgent";
+							assigneeId: string | null;
+						};
+						undo: {
+							method: "POST";
+							path: string;
+							body: Record<string, unknown>;
+							needs: (string)[];
+						};
 					} };
 				};
 				default: {
@@ -1120,12 +2627,45 @@ export interface paths {
 					content: { "application/json": {
 						status: "ok" | "attention";
 						problems: (string)[];
+						days: (string)[];
+						providers: ({
+							provider: string;
+							name: string;
+							balanceUsd: number | null;
+							asOf: number | null;
+							remainingUsd: number | null;
+							stale: boolean;
+							cost30dUsd: number;
+							cost7dUsd: number;
+							perDayUsd: number;
+							runwayDays: number | null;
+							unpricedCalls30d: number;
+							platformCalls30d: number;
+						})[];
+						flow: {
+							creditsSoldUsd: number;
+							topupFeesUsd: number;
+							starterGrantedUsd: number;
+							platformChargedUsd: number;
+							clawedBackUsd: number;
+							adjustedUsd: number;
+						};
+						leaks: ({
+							provider: string;
+							modelId: string;
+							calls: number;
+						})[];
+						prepaidUsd: number;
+						shortest: {
+							provider: string;
+							name: string;
+							runwayDays: number;
+						} | null;
 						liability: {
 							owedUsd: number;
 							debtUsd: number;
 							accounts: number;
 						};
-						[key: string]: unknown;
 					} };
 				};
 				default: {
@@ -1203,7 +2743,15 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						users: (Record<string, unknown>)[];
+						users: ({
+							userId: string;
+							login: string | null;
+							avatarUrl: string | null;
+							createdAt: number;
+							deleting: boolean;
+							plan: "paid" | "comp" | "none";
+							creditsUsd: number;
+						})[];
 						nextCursor: string | null;
 					} };
 				};
@@ -1230,7 +2778,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/admin/users/budget": {
-		/** Set an account's monthly own-key budget (login, monthlyBudgetUsd: a number, null for none or "default", reason) */
+		/** Set an account's monthly own-key budget (userId or login, monthlyBudgetUsd: a number, null for none or "default", reason) */
 		post: {
 			parameters: {
 				query?: never;
@@ -1277,7 +2825,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/admin/users/comp": {
-		/** Comp an account's subscription (login, until as an ISO date, left out for no end, reason) */
+		/** Comp an account's subscription (userId or login, until as an ISO date, left out for no end, reason) */
 		post: {
 			parameters: {
 				query?: never;
@@ -1324,7 +2872,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/admin/users/comp/revoke": {
-		/** Revoke an account's comp (login, reason) */
+		/** Revoke an account's comp (userId or login, reason) */
 		post: {
 			parameters: {
 				query?: never;
@@ -1371,7 +2919,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/admin/users/credits": {
-		/** Add or take back purchased credits once per requestId (login, amountUsd, requestId, reason) */
+		/** Add or take back purchased credits once per requestId (userId or login, amountUsd, requestId, reason) */
 		post: {
 			parameters: {
 				query?: never;
@@ -1430,8 +2978,66 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						user: Record<string, unknown>;
-						[key: string]: unknown;
+						user: {
+							userId: string;
+							login: string | null;
+							avatarUrl: string | null;
+							createdAt: number;
+							deleting: boolean;
+							plan: "paid" | "comp" | "none";
+							creditsUsd: number;
+						};
+						subscription: {
+							status: string;
+							currentPeriodEnd: number;
+							cancelAtPeriodEnd: boolean;
+						} | null;
+						comp: {
+							until: number | null;
+							current: boolean;
+						} | null;
+						credits: {
+							allowanceUsd: number;
+							topupUsd: number;
+							starterGranted: boolean;
+							transactions: ({
+								id: string;
+								kind: "allowance_reset" | "topup" | "usage" | "adjustment" | "clawback" | "starter" | "sandbox";
+								deltaUsd: number;
+								createdAt: number;
+							})[];
+						};
+						budget: {
+							source: "default" | "custom" | "none";
+							limitUsd: number | null;
+							ownKeyUsd: number;
+							platformUsd: number;
+						};
+						purchaseLimit: {
+							source: "plan" | "new" | "custom";
+							limitUsd: number;
+							roomUsd: number;
+						} | null;
+						repos: ({
+							fullName: string;
+							active: boolean;
+							monthUsd: number;
+						})[];
+						reposPartial: boolean;
+						audit: ({
+							id: string;
+							action: "operator_added" | "operator_removed" | "admin_token_created" | "provider_balance_recorded" | "platform_models_refreshed" | "comp_granted" | "comp_revoked" | "credits_adjusted" | "budget_set" | "purchase_limit_set" | "lease_released" | "disputes_retried" | "feedback_handled" | "feedback_unhandled" | "admin_alert_tested";
+							operator: string | null;
+							targetType: "user" | "apiToken" | "provider" | "deployment" | "session" | "feedback";
+							targetId: string;
+							targetLabel: string | null;
+							reason: string;
+							before: string | null;
+							after: string | null;
+							undoOf: string | null;
+							createdAt: number;
+							undoable: boolean;
+						})[];
 					} };
 				};
 				default: {
@@ -1457,7 +3063,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/admin/users/purchase-limit": {
-		/** Set how many credits an account may buy a month (login, monthlyUsd: whole dollars or "default", reason) */
+		/** Set how many credits an account may buy a month (userId or login, monthlyUsd: whole dollars or "default", reason) */
 		post: {
 			parameters: {
 				query?: never;
@@ -1479,6 +3085,678 @@ export interface paths {
 							body: Record<string, unknown>;
 							needs: (string)[];
 						} | null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/artifacts": {
+		/** List collaborative design artifacts (?repo, ?status, ?kind), most recently updated first */
+		get: {
+			parameters: {
+				query?: {
+					repo?: string;
+					status?: "draft" | "in_review" | "approved" | "superseded";
+					kind?: "adr" | "spec" | "rfc" | "plan";
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						artifacts: ({
+							artifactId: string;
+							slug: string | null;
+							title: string;
+							kind: "adr" | "spec" | "rfc" | "plan";
+							status: "draft" | "in_review" | "approved" | "superseded";
+							version: number;
+							repo: string | null;
+							authorKind: "person" | "agent";
+							authorName: string;
+							openObjections: number;
+							openComments: number;
+							approvalCount: number;
+							ticketCount: number;
+							driftedTickets: number;
+							approvedAt: number | null;
+							approvedBy: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Create a versioned design artifact (ADR, spec, RFC, or plan) for agents and people to collaborate on */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					title: string;
+					body: string;
+					kind?: "adr" | "spec" | "rfc" | "plan";
+					slug?: string;
+					repo?: string;
+					agent?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						artifactId: string;
+						slug: string | null;
+						title: string;
+						kind: "adr" | "spec" | "rfc" | "plan";
+						status: "draft" | "in_review" | "approved" | "superseded";
+						version: number;
+						repo: string | null;
+						authorKind: "person" | "agent";
+						authorName: string;
+						openObjections: number;
+						openComments: number;
+						approvalCount: number;
+						ticketCount: number;
+						driftedTickets: number;
+						approvedAt: number | null;
+						approvedBy: string | null;
+						createdAt: number;
+						updatedAt: number;
+						body: string;
+						comments: ({
+							commentId: string;
+							parentId: string | null;
+							section: string | null;
+							kind: "comment" | "proposal" | "objection" | "approval";
+							status: "open" | "resolved" | "superseded";
+							authorKind: "person" | "agent";
+							authorName: string;
+							body: string;
+							artifactVersion: number;
+							resolvedBy: string | null;
+							resolvedAt: number | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+						revisions: ({
+							version: number;
+							summary: string | null;
+							authorKind: "person" | "agent";
+							authorName: string;
+							createdAt: number;
+						})[];
+						tickets: ({
+							taskId: string;
+							title: string;
+							status: string;
+							repo: string;
+							lane: string | null;
+							writeScope: (string)[];
+							acceptanceCommand: string | null;
+							maxDiffLines: number | null;
+							allowSurfaceGrowth: boolean;
+							artifactVersion: number | null;
+							artifactDrift: boolean;
+							prNumber: number | null;
+							createdAt: number;
+						})[];
+						nextAction: {
+							action: "resolve_objections" | "approve" | "decompose" | "sync_drift" | "done";
+							reason: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/artifacts/comment": {
+		/** Post a comment, proposal, objection, or approval on a design artifact, optionally anchored to a section */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					artifactId: string;
+					kind: "comment" | "proposal" | "objection" | "approval";
+					body: string;
+					section?: string;
+					parentId?: string;
+					agent?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						artifactId: string;
+						slug: string | null;
+						title: string;
+						kind: "adr" | "spec" | "rfc" | "plan";
+						status: "draft" | "in_review" | "approved" | "superseded";
+						version: number;
+						repo: string | null;
+						authorKind: "person" | "agent";
+						authorName: string;
+						openObjections: number;
+						openComments: number;
+						approvalCount: number;
+						ticketCount: number;
+						driftedTickets: number;
+						approvedAt: number | null;
+						approvedBy: string | null;
+						createdAt: number;
+						updatedAt: number;
+						body: string;
+						comments: ({
+							commentId: string;
+							parentId: string | null;
+							section: string | null;
+							kind: "comment" | "proposal" | "objection" | "approval";
+							status: "open" | "resolved" | "superseded";
+							authorKind: "person" | "agent";
+							authorName: string;
+							body: string;
+							artifactVersion: number;
+							resolvedBy: string | null;
+							resolvedAt: number | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+						revisions: ({
+							version: number;
+							summary: string | null;
+							authorKind: "person" | "agent";
+							authorName: string;
+							createdAt: number;
+						})[];
+						tickets: ({
+							taskId: string;
+							title: string;
+							status: string;
+							repo: string;
+							lane: string | null;
+							writeScope: (string)[];
+							acceptanceCommand: string | null;
+							maxDiffLines: number | null;
+							allowSurfaceGrowth: boolean;
+							artifactVersion: number | null;
+							artifactDrift: boolean;
+							prNumber: number | null;
+							createdAt: number;
+						})[];
+						nextAction: {
+							action: "resolve_objections" | "approve" | "decompose" | "sync_drift" | "done";
+							reason: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/artifacts/comment/resolve": {
+		/** Resolve an open comment, proposal, or objection on a design artifact */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					artifactId: string;
+					commentId: string;
+					resolutionNote?: string;
+					agent?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						artifactId: string;
+						slug: string | null;
+						title: string;
+						kind: "adr" | "spec" | "rfc" | "plan";
+						status: "draft" | "in_review" | "approved" | "superseded";
+						version: number;
+						repo: string | null;
+						authorKind: "person" | "agent";
+						authorName: string;
+						openObjections: number;
+						openComments: number;
+						approvalCount: number;
+						ticketCount: number;
+						driftedTickets: number;
+						approvedAt: number | null;
+						approvedBy: string | null;
+						createdAt: number;
+						updatedAt: number;
+						body: string;
+						comments: ({
+							commentId: string;
+							parentId: string | null;
+							section: string | null;
+							kind: "comment" | "proposal" | "objection" | "approval";
+							status: "open" | "resolved" | "superseded";
+							authorKind: "person" | "agent";
+							authorName: string;
+							body: string;
+							artifactVersion: number;
+							resolvedBy: string | null;
+							resolvedAt: number | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+						revisions: ({
+							version: number;
+							summary: string | null;
+							authorKind: "person" | "agent";
+							authorName: string;
+							createdAt: number;
+						})[];
+						tickets: ({
+							taskId: string;
+							title: string;
+							status: string;
+							repo: string;
+							lane: string | null;
+							writeScope: (string)[];
+							acceptanceCommand: string | null;
+							maxDiffLines: number | null;
+							allowSurfaceGrowth: boolean;
+							artifactVersion: number | null;
+							artifactDrift: boolean;
+							prNumber: number | null;
+							createdAt: number;
+						})[];
+						nextAction: {
+							action: "resolve_objections" | "approve" | "decompose" | "sync_drift" | "done";
+							reason: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/artifacts/decompose": {
+		/** Decompose an approved design artifact into scoped agent tickets checked by anti-slop admission control */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					artifactId: string;
+					repo: string;
+					tickets: ({
+						title: string;
+						prompt: string;
+						lane?: string;
+						writeScope?: (string)[];
+						acceptanceCommand?: string;
+						maxDiffLines?: number;
+						allowSurfaceGrowth?: boolean;
+						host?: "local" | "cloud";
+						codingAgentId?: string;
+						teamId?: string;
+					})[];
+					agent?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						artifact: {
+							artifactId: string;
+							slug: string | null;
+							title: string;
+							kind: "adr" | "spec" | "rfc" | "plan";
+							status: "draft" | "in_review" | "approved" | "superseded";
+							version: number;
+							repo: string | null;
+							authorKind: "person" | "agent";
+							authorName: string;
+							openObjections: number;
+							openComments: number;
+							approvalCount: number;
+							ticketCount: number;
+							driftedTickets: number;
+							approvedAt: number | null;
+							approvedBy: string | null;
+							createdAt: number;
+							updatedAt: number;
+						};
+						admitted: ({
+							taskId: string;
+							title: string;
+							status: string;
+							repo: string;
+							lane: string | null;
+							writeScope: (string)[];
+							acceptanceCommand: string | null;
+							maxDiffLines: number | null;
+							allowSurfaceGrowth: boolean;
+							artifactVersion: number | null;
+							artifactDrift: boolean;
+							prNumber: number | null;
+							createdAt: number;
+						})[];
+						held: ({
+							title: string;
+							status: "queued_scope_conflict" | "needs_inbox_approval" | "invalid_contract";
+							reason: string;
+							blockingTaskIds: (string)[];
+							hotspotsTouched: (string)[];
+						})[];
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/artifacts/get": {
+		/** Read one collaborative design artifact (?artifactId) with comments, revisions, linked tickets and drift status */
+		get: {
+			parameters: {
+				query: {
+					artifactId: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						artifactId: string;
+						slug: string | null;
+						title: string;
+						kind: "adr" | "spec" | "rfc" | "plan";
+						status: "draft" | "in_review" | "approved" | "superseded";
+						version: number;
+						repo: string | null;
+						authorKind: "person" | "agent";
+						authorName: string;
+						openObjections: number;
+						openComments: number;
+						approvalCount: number;
+						ticketCount: number;
+						driftedTickets: number;
+						approvedAt: number | null;
+						approvedBy: string | null;
+						createdAt: number;
+						updatedAt: number;
+						body: string;
+						comments: ({
+							commentId: string;
+							parentId: string | null;
+							section: string | null;
+							kind: "comment" | "proposal" | "objection" | "approval";
+							status: "open" | "resolved" | "superseded";
+							authorKind: "person" | "agent";
+							authorName: string;
+							body: string;
+							artifactVersion: number;
+							resolvedBy: string | null;
+							resolvedAt: number | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+						revisions: ({
+							version: number;
+							summary: string | null;
+							authorKind: "person" | "agent";
+							authorName: string;
+							createdAt: number;
+						})[];
+						tickets: ({
+							taskId: string;
+							title: string;
+							status: string;
+							repo: string;
+							lane: string | null;
+							writeScope: (string)[];
+							acceptanceCommand: string | null;
+							maxDiffLines: number | null;
+							allowSurfaceGrowth: boolean;
+							artifactVersion: number | null;
+							artifactDrift: boolean;
+							prNumber: number | null;
+							createdAt: number;
+						})[];
+						nextAction: {
+							action: "resolve_objections" | "approve" | "decompose" | "sync_drift" | "done";
+							reason: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/artifacts/update": {
+		/** Update a design artifact with optimistic version concurrency (expectedVersion); 409 version_conflict on stale edits */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					artifactId: string;
+					expectedVersion: number;
+					title?: string;
+					body?: string;
+					status?: "draft" | "in_review" | "approved" | "superseded";
+					summary?: string;
+					agent?: string;
+					overrideOpenObjections?: boolean;
+					overrideReason?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						artifactId: string;
+						slug: string | null;
+						title: string;
+						kind: "adr" | "spec" | "rfc" | "plan";
+						status: "draft" | "in_review" | "approved" | "superseded";
+						version: number;
+						repo: string | null;
+						authorKind: "person" | "agent";
+						authorName: string;
+						openObjections: number;
+						openComments: number;
+						approvalCount: number;
+						ticketCount: number;
+						driftedTickets: number;
+						approvedAt: number | null;
+						approvedBy: string | null;
+						createdAt: number;
+						updatedAt: number;
+						body: string;
+						comments: ({
+							commentId: string;
+							parentId: string | null;
+							section: string | null;
+							kind: "comment" | "proposal" | "objection" | "approval";
+							status: "open" | "resolved" | "superseded";
+							authorKind: "person" | "agent";
+							authorName: string;
+							body: string;
+							artifactVersion: number;
+							resolvedBy: string | null;
+							resolvedAt: number | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+						revisions: ({
+							version: number;
+							summary: string | null;
+							authorKind: "person" | "agent";
+							authorName: string;
+							createdAt: number;
+						})[];
+						tickets: ({
+							taskId: string;
+							title: string;
+							status: string;
+							repo: string;
+							lane: string | null;
+							writeScope: (string)[];
+							acceptanceCommand: string | null;
+							maxDiffLines: number | null;
+							allowSurfaceGrowth: boolean;
+							artifactVersion: number | null;
+							artifactDrift: boolean;
+							prNumber: number | null;
+							createdAt: number;
+						})[];
+						nextAction: {
+							action: "resolve_objections" | "approve" | "decompose" | "sync_drift" | "done";
+							reason: string;
+						};
 					} };
 				};
 				default: {
@@ -1580,13 +3858,18 @@ export interface paths {
 						chargeUsd: number;
 						month: string;
 						reloadedUsd: number;
-						pendingSince: string | null;
-						retryAfter: string | null;
-						lastReloadAt: string | null;
-						capReachedAt: string | null;
+						/** Epoch milliseconds */
+						pendingSince?: number;
+						/** Epoch milliseconds */
+						retryAfter?: number;
+						/** Epoch milliseconds */
+						lastReloadAt?: number;
+						/** Epoch milliseconds */
+						capReachedAt?: number;
 						/** Why auto-reload turned itself off, stable for an agent */
-						offReason: string | null;
-						offAt: string | null;
+						offReason: "card_declined" | "authentication_required" | "no_payment_method" | "payment_failed" | "disputed" | "stalled" | "billing_error" | null;
+						/** Epoch milliseconds */
+						offAt?: number;
 						disputeOpen: boolean;
 						message: string | null;
 						packOptionsUsd: (number)[];
@@ -1643,13 +3926,18 @@ export interface paths {
 							chargeUsd: number;
 							month: string;
 							reloadedUsd: number;
-							pendingSince: string | null;
-							retryAfter: string | null;
-							lastReloadAt: string | null;
-							capReachedAt: string | null;
+							/** Epoch milliseconds */
+							pendingSince?: number;
+							/** Epoch milliseconds */
+							retryAfter?: number;
+							/** Epoch milliseconds */
+							lastReloadAt?: number;
+							/** Epoch milliseconds */
+							capReachedAt?: number;
 							/** Why auto-reload turned itself off, stable for an agent */
-							offReason: string | null;
-							offAt: string | null;
+							offReason: "card_declined" | "authentication_required" | "no_payment_method" | "payment_failed" | "disputed" | "stalled" | "billing_error" | null;
+							/** Epoch milliseconds */
+							offAt?: number;
 							disputeOpen: boolean;
 							message: string | null;
 							packOptionsUsd: (number)[];
@@ -1665,13 +3953,18 @@ export interface paths {
 							chargeUsd: number;
 							month: string;
 							reloadedUsd: number;
-							pendingSince: string | null;
-							retryAfter: string | null;
-							lastReloadAt: string | null;
-							capReachedAt: string | null;
+							/** Epoch milliseconds */
+							pendingSince?: number;
+							/** Epoch milliseconds */
+							retryAfter?: number;
+							/** Epoch milliseconds */
+							lastReloadAt?: number;
+							/** Epoch milliseconds */
+							capReachedAt?: number;
 							/** Why auto-reload turned itself off, stable for an agent */
-							offReason: string | null;
-							offAt: string | null;
+							offReason: "card_declined" | "authentication_required" | "no_payment_method" | "payment_failed" | "disputed" | "stalled" | "billing_error" | null;
+							/** Epoch milliseconds */
+							offAt?: number;
 							disputeOpen: boolean;
 							message: string | null;
 							packOptionsUsd: (number)[];
@@ -2053,7 +4346,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/autopilot/connections": {
-		/** The MCP servers agent runs may call, each tool pinned by its hash */
+		/** The MCP servers agent runs may call: status, auth kind and each tool's pin and approval */
 		get: {
 			parameters: {
 				query?: never;
@@ -2077,11 +4370,47 @@ export interface paths {
 								name: string;
 								hash: string;
 								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
 							})[];
 							/** The runner starts a stdio connection only when a signed-in session added it */
 							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
 							createdAt: number;
 							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
 						})[];
 					} };
 				};
@@ -2106,7 +4435,7 @@ export interface paths {
 				};
 			};
 		};
-		/** Add or replace a connection by name; needs agents:write. Only a signed-in browser session adds or widens a local program (stdio) */
+		/** Add or replace a connection by name; needs agents:write. Only a signed-in browser session adds or widens a local program (stdio) or sets auth. A changed url or command drops the stored credential */
 		post: {
 			parameters: {
 				query?: never;
@@ -2125,7 +4454,26 @@ export interface paths {
 						name: string;
 						hash: string;
 						readOnly: boolean;
+						/** allow (default), ask first, or off: never granted */
+						approval?: "allow" | "ask" | "off";
 					})[];
+					/** Signed-in browser only: a credential, or wag, which decides where runs send their identity */
+					auth?: {
+						kind: "none";
+					} | {
+						kind: "bearer";
+						token: string;
+					} | {
+						kind: "headers";
+						headers: Record<string, string>;
+					} | {
+						kind: "oauth";
+					} | {
+						kind: "wag";
+						/** The server's authorization server issuer URL, when it is not on the MCP server's own origin */
+						audience?: string;
+					};
+					catalogId?: string;
 				} };
 			};
 			responses: {
@@ -2145,11 +4493,47 @@ export interface paths {
 								name: string;
 								hash: string;
 								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
 							})[];
 							/** The runner starts a stdio connection only when a signed-in session added it */
 							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
 							createdAt: number;
 							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
 						};
 						replaced: {
 							id: string;
@@ -2165,11 +4549,47 @@ export interface paths {
 								name: string;
 								hash: string;
 								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
 							})[];
 							/** The runner starts a stdio connection only when a signed-in session added it */
 							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
 							createdAt: number;
 							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
 						} | null;
 					} };
 				};
@@ -2195,8 +4615,349 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/autopilot/connections/auth": {
+		/** Set or clear a connection's credential (bearer token, headers, none); a signed-in browser session only */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					name: string;
+					/** Signed-in browser only: a credential, or wag, which decides where runs send their identity */
+					auth: {
+						kind: "none";
+					} | {
+						kind: "bearer";
+						token: string;
+					} | {
+						kind: "headers";
+						headers: Record<string, string>;
+					} | {
+						kind: "oauth";
+					} | {
+						kind: "wag";
+						/** The server's authorization server issuer URL, when it is not on the MCP server's own origin */
+						audience?: string;
+					};
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						connection: {
+							id: string;
+							name: string;
+							transport: "http" | "stdio";
+							url: string | null;
+							command: string | null;
+							args: (string)[];
+							environment: "dev" | "staging" | "production";
+							/** Null grants it to every coding agent's runs */
+							agentIds: (string)[] | null;
+							tools: ({
+								name: string;
+								hash: string;
+								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
+							})[];
+							/** The runner starts a stdio connection only when a signed-in session added it */
+							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
+							createdAt: number;
+							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/autopilot/connections/inspect": {
+		/** Connect to a remote MCP server and list its tools with their pins. Pass name to inspect a saved connection with its stored credential (and record the result), or url (and, from a browser, auth) for one not yet added */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					name?: string;
+					url?: string;
+					/** Signed-in browser only: a credential, or wag, which decides where runs send their identity */
+					auth?: {
+						kind: "none";
+					} | {
+						kind: "bearer";
+						token: string;
+					} | {
+						kind: "headers";
+						headers: Record<string, string>;
+					} | {
+						kind: "oauth";
+					} | {
+						kind: "wag";
+						/** The server's authorization server issuer URL, when it is not on the MCP server's own origin */
+						audience?: string;
+					};
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						inspection: {
+							status: "connected";
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							};
+							tools: ({
+								name: string;
+								title: string | null;
+								description: string | null;
+								inputSchema: unknown;
+								annotations: Record<string, unknown> | null;
+								hash: string;
+								proposed: {
+									approval: "allow" | "ask" | "off";
+									readOnly: boolean;
+								};
+								/** The stored pin when inspecting a saved connection; changed when its hash no longer matches */
+								pinned: {
+									approval: "allow" | "ask" | "off";
+									readOnly: boolean;
+									changed: boolean;
+								} | null;
+							})[];
+							/** Pinned tools the server no longer lists */
+							missing: (string)[];
+						} | {
+							status: "needs_auth";
+							/** The server offers OAuth sign-in */
+							oauth: boolean;
+							message: string;
+						} | {
+							status: "failed";
+							message: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/autopilot/connections/oauth/complete": {
+		/** Finish OAuth sign-in with the provider's code and state; a signed-in browser session only */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					code: string;
+					state: string;
+					iss?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						connection: {
+							id: string;
+							name: string;
+							transport: "http" | "stdio";
+							url: string | null;
+							command: string | null;
+							args: (string)[];
+							environment: "dev" | "staging" | "production";
+							/** Null grants it to every coding agent's runs */
+							agentIds: (string)[] | null;
+							tools: ({
+								name: string;
+								hash: string;
+								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
+							})[];
+							/** The runner starts a stdio connection only when a signed-in session added it */
+							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
+							createdAt: number;
+							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/autopilot/connections/oauth/start": {
+		/** Begin OAuth sign-in for a connection; returns the provider's authorize URL. A signed-in browser session only */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					name: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						authorizeUrl: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/autopilot/connections/remove": {
-		/** Remove a connection by name; adding the same pins brings it back. Needs agents:write */
+		/** Remove a connection by name, with its stored credential; adding the same pins brings it back. Needs agents:write */
 		post: {
 			parameters: {
 				query?: never;
@@ -2224,12 +4985,268 @@ export interface paths {
 								name: string;
 								hash: string;
 								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
 							})[];
 							/** The runner starts a stdio connection only when a signed-in session added it */
 							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
 							createdAt: number;
 							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
 						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/autopilot/connections/update": {
+		/** Change a connection in place: pause, environment, agents, or tools (each { name, approval, readOnly, hash? }; a hash approves a new or changed tool). Needs agents:write; answers before and after */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					name: string;
+					paused?: boolean;
+					environment?: "dev" | "staging" | "production";
+					agentIds?: (string)[] | null;
+					tools?: ({
+						name: string;
+						approval?: "allow" | "ask" | "off";
+						readOnly?: boolean;
+						hash?: string;
+						description?: string | null;
+						inputSchema?: unknown;
+						annotations?: Record<string, unknown> | null;
+					})[];
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						before: {
+							id: string;
+							name: string;
+							transport: "http" | "stdio";
+							url: string | null;
+							command: string | null;
+							args: (string)[];
+							environment: "dev" | "staging" | "production";
+							/** Null grants it to every coding agent's runs */
+							agentIds: (string)[] | null;
+							tools: ({
+								name: string;
+								hash: string;
+								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
+							})[];
+							/** The runner starts a stdio connection only when a signed-in session added it */
+							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
+							createdAt: number;
+							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
+						};
+						after: {
+							id: string;
+							name: string;
+							transport: "http" | "stdio";
+							url: string | null;
+							command: string | null;
+							args: (string)[];
+							environment: "dev" | "staging" | "production";
+							/** Null grants it to every coding agent's runs */
+							agentIds: (string)[] | null;
+							tools: ({
+								name: string;
+								hash: string;
+								readOnly: boolean;
+								approval: "allow" | "ask" | "off";
+								description: string | null;
+								inputSchema: unknown | null;
+								annotations: Record<string, unknown> | null;
+							})[];
+							/** The runner starts a stdio connection only when a signed-in session added it */
+							addedIn: "dashboard" | "token";
+							auth: {
+								kind: "none" | "bearer" | "headers" | "oauth" | "wag";
+								/** The header names sent (headers kind); values are never returned */
+								headerNames: (string)[];
+								oauth: {
+									signedIn: boolean;
+									expiresAt: number | null;
+									scope: string | null;
+								} | null;
+								/** wag kind: the gateway signs in as each run with a Workload Authorization Grant; no credential is stored */
+								wag: {
+									/** The authorization server the owner pinned; null: the MCP server's own origin */
+									audience: string | null;
+								} | null;
+							};
+							catalogId: string | null;
+							paused: boolean;
+							/** paused, needs_auth, failed, changed (a tool's definition moved), connected, or unchecked */
+							status: "connected" | "needs_auth" | "failed" | "changed" | "paused" | "unchecked";
+							check: {
+								message: string | null;
+								at: number;
+							} | null;
+							server: {
+								name: string;
+								version: string;
+								title?: string;
+								instructions?: string;
+							} | null;
+							lastUsedAt: number | null;
+							createdAt: number;
+							updatedAt: number;
+							/** What to do next when status is not connected */
+							nextAction: string | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/autopilot/connectors/catalog": {
+		/** The connector directory: known remote MCP servers, their auth and whether one is connected */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						categories: (string)[];
+						entries: ({
+							id: string;
+							name: string;
+							publisher: string;
+							category: string;
+							description: string;
+							url: string;
+							auth: "oauth" | "bearer" | "none";
+							token?: {
+								label: string;
+								createUrl: string;
+								placeholder?: string;
+							};
+							optionalToken?: {
+								label: string;
+								createUrl: string;
+							};
+							docsUrl: string;
+							/** The name of the connection already made from it, if any */
+							connected: string | null;
+						})[];
 					} };
 				};
 				default: {
@@ -2549,7 +5566,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/autopilot/environments": {
-		/** A repository's setup and verify commands, startup services and default host, and the secret names its runs get */
+		/** A repository's setup and verify commands, startup services, preview database, default host and machine, and the secret names its runs get */
 		get: {
 			parameters: {
 				query: {
@@ -2571,6 +5588,23 @@ export interface paths {
 								readyUrl?: string;
 							})[];
 							defaultHost: "local" | "cloud";
+							/** The machine its tasks get unless a task names one; null is 4 GB in the cloud */
+							machine: {
+								/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+								size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+								/** Needs a GPU; only paired devices have one, so the task runs on host local */
+								gpu?: {
+									/** At least this much video memory; any GPU when absent */
+									minVramGb?: number;
+								};
+								/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+								provider?: "cloudflare" | "fly" | "device";
+							} | null;
+							/** Null: runs get no database */
+							previewDatabase: {
+								/** Run once the database is up, before the task */
+								seedCommand?: string;
+							} | null;
 							/** Null until the environment is first saved */
 							updatedAt: number | null;
 						};
@@ -2615,6 +5649,23 @@ export interface paths {
 						readyUrl?: string;
 					})[] | null;
 					defaultHost?: "local" | "cloud" | null;
+					/** The default machine; checked against the plan when set */
+					machine?: {
+						/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+						size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+						/** Needs a GPU; only paired devices have one, so the task runs on host local */
+						gpu?: {
+							/** At least this much video memory; any GPU when absent */
+							minVramGb?: number;
+						};
+						/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+						provider?: "cloudflare" | "fly" | "device";
+					} | null;
+					/** true or { seedCommand? } to give runs a database; false or null for none */
+					previewDatabase?: boolean | {
+						/** Run once the database is up, before the task */
+						seedCommand?: string;
+					} | null;
 				} };
 			};
 			responses: {
@@ -2630,6 +5681,23 @@ export interface paths {
 								readyUrl?: string;
 							})[];
 							defaultHost: "local" | "cloud";
+							/** The machine its tasks get unless a task names one; null is 4 GB in the cloud */
+							machine: {
+								/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+								size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+								/** Needs a GPU; only paired devices have one, so the task runs on host local */
+								gpu?: {
+									/** At least this much video memory; any GPU when absent */
+									minVramGb?: number;
+								};
+								/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+								provider?: "cloudflare" | "fly" | "device";
+							} | null;
+							/** Null: runs get no database */
+							previewDatabase: {
+								/** Run once the database is up, before the task */
+								seedCommand?: string;
+							} | null;
 							/** Null until the environment is first saved */
 							updatedAt: number | null;
 						};
@@ -2970,7 +6038,7 @@ export interface paths {
 				};
 			};
 		};
-		/** Set the account's permission mode; needs agents:write */
+		/** Set the account's permission mode; cloud runs in progress take it at once, narrowed by their coding agent's ceiling; needs agents:write */
 		post: {
 			parameters: {
 				query?: never;
@@ -2992,6 +6060,14 @@ export interface paths {
 							mode: "ask" | "auto" | "autopilot" | "full_access";
 							source: "default" | "set";
 						};
+						/** Each cloud run in progress, sent the account's mode; local runs keep their runner's mode */
+						runs: ({
+							runId: string;
+							/** The mode sent: the account's, narrowed by the run's coding agent's ceiling */
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							/** applied: the run's loop took it. refused: it did not take it (its loop is not running, or it already took a newer change). unknown: no answer, so it may or may not have. Set the mode again to retry */
+							status: "applied" | "refused" | "unknown";
+						})[];
 					} };
 				};
 				default: {
@@ -3028,6 +6104,8 @@ export interface paths {
 				200: {
 					content: { "application/json": {
 						models: ({
+							/** Agent proxy payment now, before reserves and limits. credits_first can fall back to your key. source describes discovery. */
+							agentPayment?: "credits_first" | "credits" | "own_key" | "gateway" | "unavailable";
 							provider: string;
 							providerName: string;
 							id: string;
@@ -3233,7 +6311,26 @@ export interface paths {
 			};
 			responses: {
 				200: {
-					content: { "application/json": Record<string, unknown> };
+					content: { "application/json": {
+						rule: {
+							id: string;
+							/** owner/name; null once the repository is gone */
+							repo: string | null;
+							/** The exact command it allows, as the engine judges a command */
+							pattern: string;
+							/** `app` for the owner's session, else the token's name */
+							createdVia: string;
+							createdAt: number;
+							runId: string | null;
+							interruptId: string | null;
+						};
+						/** False when the same command was already allowed on the repository */
+						created: boolean;
+						/** The waiting permissions asking exactly this command that were allowed with it; from a run's interrupt */
+						allowed?: number;
+						/** True when more still wait: allow again */
+						allowedMore?: boolean;
+					} };
 				};
 				default: {
 					content: { "application/json": {
@@ -3373,8 +6470,167 @@ export interface paths {
 							since: number;
 							truncated: boolean;
 							minPrs: number;
-							record: Record<string, unknown> | null;
-							[key: string]: unknown;
+							/** Null when no run of the agent ended in the window */
+							record: {
+								figures: {
+									prs: number;
+									merged: number;
+									findings: number;
+									fixed: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									dismissed: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									disputed: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									disputes: {
+										opened: number;
+										withdrawn: number;
+										upheld: number;
+										revised: number;
+										lapsed: number;
+										pending: number;
+									};
+									disputesWon: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									rounds: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									roundsToGreen: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									greenAfterRound1: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									reBlock: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									spendPerPr: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									spendPartial: boolean;
+									escapes: number;
+									escapesPerPr: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+								};
+								recent: ({
+									repo: string;
+									number: number;
+									title: string;
+									/** The latest round's session, which /reviews/$id opens */
+									reviewId: string | null;
+									at: number;
+									merged: boolean;
+									rounds: number;
+									firstGreen: number | null;
+									reBlocked: number;
+									answered: number;
+									fixed: number;
+									disputed: number;
+									spendUsd: number | null;
+									escapes: number;
+								})[];
+								runs: {
+									tasks: number;
+									runs: number;
+									changes: number;
+									merged: number;
+									prsOpened: number;
+									firstTry: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									usdPerChange: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									msPerChange: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									ownerInterrupts: number;
+									interruptsPerRun: {
+										value: number | null;
+										n: number;
+										low: boolean;
+									};
+									usd: number;
+								};
+								repos: ({
+									repo: string;
+									runs: {
+										tasks: number;
+										runs: number;
+										changes: number;
+										merged: number;
+										prsOpened: number;
+										firstTry: {
+											value: number | null;
+											n: number;
+											low: boolean;
+										};
+										usdPerChange: {
+											value: number | null;
+											n: number;
+											low: boolean;
+										};
+										msPerChange: {
+											value: number | null;
+											n: number;
+											low: boolean;
+										};
+										ownerInterrupts: number;
+										interruptsPerRun: {
+											value: number | null;
+											n: number;
+											low: boolean;
+										};
+										usd: number;
+									};
+								})[];
+								recentTasks: ({
+									taskId: string;
+									title: string;
+									repo: string;
+									status: "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
+									/** Its runs that ended in the window */
+									runs: number;
+									usd: number;
+									change: boolean;
+									merged: boolean;
+									firstTry: boolean | null;
+									prNumber: number | null;
+									/** Its latest run's end */
+									at: number;
+								})[];
+							} | null;
 						} | null;
 					} };
 				};
@@ -3415,15 +6671,286 @@ export interface paths {
 					content: { "application/json": {
 						days: number;
 						since: number;
+						/** A read cap was hit: the oldest pull requests in the window are left out */
 						truncated: boolean;
 						minFindings: number;
 						minPrs: number;
+						account: {
+							prs: number;
+							merged: number;
+							findings: number;
+							fixed: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							dismissed: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							disputed: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							disputes: {
+								opened: number;
+								withdrawn: number;
+								upheld: number;
+								revised: number;
+								lapsed: number;
+								pending: number;
+							};
+							disputesWon: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							rounds: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							roundsToGreen: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							greenAfterRound1: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							reBlock: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							spendPerPr: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+							spendPartial: boolean;
+							escapes: number;
+							escapesPerPr: {
+								value: number | null;
+								n: number;
+								low: boolean;
+							};
+						};
 						agents: ({
+							/** A public agent's slug, else its label as the agent gave it */
 							agent: string;
+							/** True when CodePanel has an /agents page for it */
+							known: boolean;
+							figures: {
+								prs: number;
+								merged: number;
+								findings: number;
+								fixed: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								dismissed: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								disputed: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								disputes: {
+									opened: number;
+									withdrawn: number;
+									upheld: number;
+									revised: number;
+									lapsed: number;
+									pending: number;
+								};
+								disputesWon: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								rounds: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								roundsToGreen: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								greenAfterRound1: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								reBlock: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								spendPerPr: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								spendPartial: boolean;
+								escapes: number;
+								escapesPerPr: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+							};
+							trend: ({
+								start: number;
+								prs: number;
+								findings: number;
+								fixed: number;
+							})[];
+							recent: ({
+								repo: string;
+								number: number;
+								title: string;
+								/** The latest round's session, which /reviews/$id opens */
+								reviewId: string | null;
+								at: number;
+								merged: boolean;
+								rounds: number;
+								firstGreen: number | null;
+								reBlocked: number;
+								answered: number;
+								fixed: number;
+								disputed: number;
+								spendUsd: number | null;
+								escapes: number;
+							})[];
+							published: {
+								findings: number;
+								fixedShare: number;
+								dismissedShare: number;
+								disputedShare: number;
+								updated: string;
+							} | null;
+							/** Where its record comes from: an external agent's ratings, or our own agent's runs */
 							source: "external" | "own";
-							[key: string]: unknown;
+							/** Our agent's name; null for an external agent or one since removed */
+							name: string | null;
+							role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher" | null;
+							/** Our agent's runs; null for an external agent */
+							runs: {
+								tasks: number;
+								runs: number;
+								changes: number;
+								merged: number;
+								prsOpened: number;
+								firstTry: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usdPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								msPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								ownerInterrupts: number;
+								interruptsPerRun: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usd: number;
+							} | null;
 						})[];
-						[key: string]: unknown;
+						roles: ({
+							role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+							agents: number;
+							runs: {
+								tasks: number;
+								runs: number;
+								changes: number;
+								merged: number;
+								prsOpened: number;
+								firstTry: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usdPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								msPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								ownerInterrupts: number;
+								interruptsPerRun: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usd: number;
+							};
+						})[];
+						teams: ({
+							teamId: string;
+							/** Null once the team is removed */
+							name: string | null;
+							runs: {
+								tasks: number;
+								runs: number;
+								changes: number;
+								merged: number;
+								prsOpened: number;
+								firstTry: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usdPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								msPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								ownerInterrupts: number;
+								interruptsPerRun: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usd: number;
+							};
+						})[];
+						baselines: {
+							rounds: number;
+							greenAfterRound1: number;
+							reBlock: number;
+							spendPerPr: number;
+							measuredOn: string;
+							source: string;
+						};
 					} };
 				};
 				default: {
@@ -3520,7 +7047,16 @@ export interface paths {
 							kind: "team";
 							teamId: string;
 							teamName: string;
-							[key: string]: unknown;
+							via: "repo" | "default";
+							pick: {
+								agentId: string;
+								reason: "pinned" | "delegation_rule" | "routing_table" | "record" | "planner_pick" | "team_order" | "escalated" | "spend_fallback";
+								note: string;
+							} | null;
+							next: {
+								agentId: string;
+								note: string;
+							} | null;
 						} | {
 							kind: "agent";
 							agentId: string;
@@ -3528,24 +7064,111 @@ export interface paths {
 							kind: "none";
 						};
 						agents: ({
+							/** Agent proxy payment now, before reserves and limits. credits_first can fall back to your key. source describes discovery. */
+							agentPayment?: "credits_first" | "credits" | "own_key" | "gateway" | "unavailable";
 							id: string;
 							name: string;
+							role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
 							provider: string;
+							providerName: string;
 							modelId: string;
-							[key: string]: unknown;
+							modelName: string;
+							/** Discovery source, null when nothing reaches its model */
+							source: "own_key" | "credits" | "local" | null;
+							facts: {
+								/** One call with 10k input and 1k output tokens */
+								sampleCallUsd?: number | null;
+								/** Tool model at or below one cent for the sample */
+								lowCost?: boolean;
+								pricing: "flat" | "varies" | "plan" | "unlisted";
+								inputUsd: number | null;
+								outputUsd: number | null;
+								cacheReadUsd: number | null;
+								contextTokens: number | null;
+								/** It takes a reasoning effort */
+								thinking: boolean;
+							};
+							/** unread: past the agents whose record is read; null: no ended run on this repository in 90 days */
+							record: {
+								tasks: number;
+								runs: number;
+								changes: number;
+								merged: number;
+								prsOpened: number;
+								firstTry: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usdPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								msPerChange: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								ownerInterrupts: number;
+								interruptsPerRun: {
+									value: number | null;
+									n: number;
+									low: boolean;
+								};
+								usd: number;
+							} | "unread" | null;
+							estimate: {
+								lowUsd: number;
+								highUsd: number;
+							} | null;
+							/** Why it cannot run now (its only way in is a dead CodePanel key); Auto routes past it */
+							unavailable: string | null;
 						})[];
 						/** Reachable models no agent runs yet */
 						models: ({
+							/** Agent proxy payment now, before reserves and limits. credits_first can fall back to your key. source describes discovery. */
+							agentPayment?: "credits_first" | "credits" | "own_key" | "gateway" | "unavailable";
 							provider: string;
+							providerName: string;
 							modelId: string;
-							[key: string]: unknown;
+							modelName: string;
+							source: "own_key" | "credits" | "local";
+							facts: {
+								/** One call with 10k input and 1k output tokens */
+								sampleCallUsd?: number | null;
+								/** Tool model at or below one cent for the sample */
+								lowCost?: boolean;
+								pricing: "flat" | "varies" | "plan" | "unlisted";
+								inputUsd: number | null;
+								outputUsd: number | null;
+								cacheReadUsd: number | null;
+								contextTokens: number | null;
+								/** It takes a reasoning effort */
+								thinking: boolean;
+							};
+							estimate: {
+								lowUsd: number;
+								highUsd: number;
+							} | null;
 						})[];
 						teams: ({
 							id: string;
 							name: string;
-							[key: string]: unknown;
+							agents: number;
+							routing: "record" | "configured";
+							orchestratorId: string;
 						})[];
-						platformDown: (Record<string, unknown>)[];
+						/** CodePanel's keys that are dead now, whose credits-only models are left out */
+						platformDown: ({
+							provider: string;
+							providerName: string;
+							status: "invalid" | "expired";
+							/** Since when, from the refusal that marked it */
+							at: number;
+							note: string;
+						})[];
 						/** The runs the cost ranges are sized from; 0 when the repository has none */
 						sampleRuns: number;
 						recordDays: number;
@@ -4099,6 +7722,10 @@ export interface paths {
 							name: string;
 							scope: "account" | "repo";
 							repo: string | null;
+							/** egress: the value stays out of the machine and is put in request headers for its hosts only; env: the value is in the variable and redacted from everything the run writes */
+							exposure: "env" | "egress";
+							/** The hosts an egress secret may be sent to; empty for env */
+							hosts: (string)[];
 							updatedAt: number;
 						})[];
 					} };
@@ -4136,6 +7763,10 @@ export interface paths {
 					repo?: string;
 					name: string;
 					value: string;
+					/** egress (recommended) when hosts are given, else env */
+					exposure?: "env" | "egress";
+					/** For egress: the hosts it may be sent to, such as api.stripe.com or *.example.com */
+					hosts?: (string)[];
 				} };
 			};
 			responses: {
@@ -4146,6 +7777,10 @@ export interface paths {
 							name: string;
 							scope: "account" | "repo";
 							repo: string | null;
+							/** egress: the value stays out of the machine and is put in request headers for its hosts only; env: the value is in the variable and redacted from everything the run writes */
+							exposure: "env" | "egress";
+							/** The hosts an egress secret may be sent to; empty for env */
+							hosts: (string)[];
 							updatedAt: number;
 						};
 					} };
@@ -4193,6 +7828,10 @@ export interface paths {
 							name: string;
 							scope: "account" | "repo";
 							repo: string | null;
+							/** egress: the value stays out of the machine and is put in request headers for its hosts only; env: the value is in the variable and redacted from everything the run writes */
+							exposure: "env" | "egress";
+							/** The hosts an egress secret may be sent to; empty for env */
+							hosts: (string)[];
 							updatedAt: number;
 						};
 					} };
@@ -4237,23 +7876,59 @@ export interface paths {
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							};
 							members: ({
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							})[];
+							delegation: ({
+								match: "path";
+								glob: string;
+								agentId: string;
+							} | {
+								match: "work";
+								work: "code" | "tests" | "docs" | "fix" | "research";
+								agentId: string;
+							} | {
+								match: "context_over";
+								tokens: number;
+								agentId: string;
+							} | {
+								match: "cost_under";
+								usd: number;
+								agentId: string;
+							})[];
+							maxDepth: number;
+							maxRunning: number;
+							maxSubtasks: number;
+							runUsd: number;
 							repo: string | null;
 							isDefault: boolean;
+							routing: {
+								mode: "record" | "configured";
+								/** One per role, each a member of the team with that role */
+								pins: ({
+									role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+									agentId: string;
+								})[];
+							};
+							/** Whether each subtask is reviewed before it merges */
+							reviewSubtasks: "off" | "blocking";
 							/** Why a run of this team would not start now; empty when it would */
 							problems: (string)[];
 							createdAt: number;
 							updatedAt: number;
-							[key: string]: unknown;
 						})[];
 					} };
 				};
@@ -4297,23 +7972,59 @@ export interface paths {
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							};
 							members: ({
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							})[];
+							delegation: ({
+								match: "path";
+								glob: string;
+								agentId: string;
+							} | {
+								match: "work";
+								work: "code" | "tests" | "docs" | "fix" | "research";
+								agentId: string;
+							} | {
+								match: "context_over";
+								tokens: number;
+								agentId: string;
+							} | {
+								match: "cost_under";
+								usd: number;
+								agentId: string;
+							})[];
+							maxDepth: number;
+							maxRunning: number;
+							maxSubtasks: number;
+							runUsd: number;
 							repo: string | null;
 							isDefault: boolean;
+							routing: {
+								mode: "record" | "configured";
+								/** One per role, each a member of the team with that role */
+								pins: ({
+									role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+									agentId: string;
+								})[];
+							};
+							/** Whether each subtask is reviewed before it merges */
+							reviewSubtasks: "off" | "blocking";
 							/** Why a run of this team would not start now; empty when it would */
 							problems: (string)[];
 							createdAt: number;
 							updatedAt: number;
-							[key: string]: unknown;
 						};
 					} };
 				};
@@ -4359,23 +8070,59 @@ export interface paths {
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							};
 							members: ({
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							})[];
+							delegation: ({
+								match: "path";
+								glob: string;
+								agentId: string;
+							} | {
+								match: "work";
+								work: "code" | "tests" | "docs" | "fix" | "research";
+								agentId: string;
+							} | {
+								match: "context_over";
+								tokens: number;
+								agentId: string;
+							} | {
+								match: "cost_under";
+								usd: number;
+								agentId: string;
+							})[];
+							maxDepth: number;
+							maxRunning: number;
+							maxSubtasks: number;
+							runUsd: number;
 							repo: string | null;
 							isDefault: boolean;
+							routing: {
+								mode: "record" | "configured";
+								/** One per role, each a member of the team with that role */
+								pins: ({
+									role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+									agentId: string;
+								})[];
+							};
+							/** Whether each subtask is reviewed before it merges */
+							reviewSubtasks: "off" | "blocking";
 							/** Why a run of this team would not start now; empty when it would */
 							problems: (string)[];
 							createdAt: number;
 							updatedAt: number;
-							[key: string]: unknown;
 						};
 					} };
 				};
@@ -4471,23 +8218,59 @@ export interface paths {
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							};
 							members: ({
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							})[];
+							delegation: ({
+								match: "path";
+								glob: string;
+								agentId: string;
+							} | {
+								match: "work";
+								work: "code" | "tests" | "docs" | "fix" | "research";
+								agentId: string;
+							} | {
+								match: "context_over";
+								tokens: number;
+								agentId: string;
+							} | {
+								match: "cost_under";
+								usd: number;
+								agentId: string;
+							})[];
+							maxDepth: number;
+							maxRunning: number;
+							maxSubtasks: number;
+							runUsd: number;
 							repo: string | null;
 							isDefault: boolean;
+							routing: {
+								mode: "record" | "configured";
+								/** One per role, each a member of the team with that role */
+								pins: ({
+									role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+									agentId: string;
+								})[];
+							};
+							/** Whether each subtask is reviewed before it merges */
+							reviewSubtasks: "off" | "blocking";
 							/** Why a run of this team would not start now; empty when it would */
 							problems: (string)[];
 							createdAt: number;
 							updatedAt: number;
-							[key: string]: unknown;
 						};
 						after: {
 							id: string;
@@ -4496,23 +8279,59 @@ export interface paths {
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							};
 							members: ({
 								id: string;
 								name: string;
 								role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+								provider: string;
 								modelId: string;
-								[key: string]: unknown;
+								budgetUsd: number | null;
+								/** Discovery source, null when nothing reaches its model */
+								source: "own_key" | "credits" | null;
 							})[];
+							delegation: ({
+								match: "path";
+								glob: string;
+								agentId: string;
+							} | {
+								match: "work";
+								work: "code" | "tests" | "docs" | "fix" | "research";
+								agentId: string;
+							} | {
+								match: "context_over";
+								tokens: number;
+								agentId: string;
+							} | {
+								match: "cost_under";
+								usd: number;
+								agentId: string;
+							})[];
+							maxDepth: number;
+							maxRunning: number;
+							maxSubtasks: number;
+							runUsd: number;
 							repo: string | null;
 							isDefault: boolean;
+							routing: {
+								mode: "record" | "configured";
+								/** One per role, each a member of the team with that role */
+								pins: ({
+									role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
+									agentId: string;
+								})[];
+							};
+							/** Whether each subtask is reviewed before it merges */
+							reviewSubtasks: "off" | "blocking";
 							/** Why a run of this team would not start now; empty when it would */
 							problems: (string)[];
 							createdAt: number;
 							updatedAt: number;
-							[key: string]: unknown;
 						};
 					} };
 				};
@@ -4539,7 +8358,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/billing": {
-		/** The account's plan or comp, this month's pull requests, and the plans and credits for sale */
+		/** The account's plan (Free with no subscription or comp), this month's pull requests, and the plans and credits for sale */
 		get: {
 			parameters: {
 				query?: never;
@@ -4551,23 +8370,48 @@ export interface paths {
 					content: { "application/json": {
 						/** Whether this deployment sells plans and credits; without it nothing is gated */
 						available: boolean;
+						/** The plan in force. Free has the local runner, own keys and the local review brief, and no hosted reviews, cloud agent runs or credit purchases */
+						plan: {
+							id: "free" | "solo" | "team" | "scale";
+							name: string;
+							/** What puts the account on the plan; free when it has no paid subscription or comp */
+							source: "subscription" | "comp" | "free";
+							/** Cloud sandbox awake hours a month the plan includes; metering and overage arrive with cloud-run metering */
+							sandboxHoursIncluded: number;
+						};
 						subscription: {
 							plan: "solo" | "team" | "scale";
 							/** Sold before plans: Solo's limits at the original price */
 							grandfathered: boolean;
 							status: string;
-							currentPeriodEnd: string;
+							/** Epoch milliseconds */
+							currentPeriodEnd: number;
 							cancelAtPeriodEnd: boolean;
 						} | null;
 						comp: {
-							until: string | null;
+							/** Absent for a comp with no end */
+							until?: number;
 							plan: "solo" | "team" | "scale";
 						} | null;
 						/** Pull requests counted against the plan this UTC month */
 						prsThisMonth: number;
 						/** Credits that may still be bought this month without the fee */
 						feeFreeLeftUsd: number;
+						/** Cloud agent runs' sandbox hours this month against the plan */
+						sandbox: {
+							/** The UTC month, YYYY-MM */
+							month: string;
+							/** Cloud runs' settled sandbox awake hours this month, in default-instance hours */
+							usedHours: number;
+							/** The plan's included hours; past them an awake hour is charged from credits */
+							includedHours: number;
+							/** What this month's hours past the included ones cost */
+							overageUsd: number;
+							/** The price of an awake hour on the default instance past the included hours */
+							overageUsdPerHour: number;
+						};
 						offer: {
+							/** The paid plans for sale; Free is not bought */
 							plans: ({
 								id: "solo" | "team" | "scale";
 								name: string;
@@ -4576,6 +8420,8 @@ export interface paths {
 								concurrentRounds: number;
 								feeFreeCreditsUsd: number;
 								starterCreditsUsd: number;
+								/** Cloud sandbox awake hours a month the plan includes; metering and overage arrive with cloud-run metering */
+								sandboxHoursIncluded: number;
 							})[];
 							topupAmountsUsd: (number)[];
 							topupFee: {
@@ -4610,7 +8456,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/billing/plan": {
-		/** Move the paid subscription to another plan; needs budget:write. From a browser session an upgrade is charged now; from a token it is not applied, and the answer (202) is a page a person opens to confirm it. Downgrades apply from either */
+		/** Move the paid subscription to another paid plan; needs budget:write. From a browser session an upgrade is charged now; from a token it is not applied, and the answer (202) is a page a person opens to confirm it. Downgrades apply from either. Free is refused (409): cancel in the portal (POST /api/v1/billing/portal) and the account moves to Free when the period ends */
 		post: {
 			parameters: {
 				query?: never;
@@ -4618,7 +8464,7 @@ export interface paths {
 			};
 			requestBody: {
 				content: { "application/json": {
-					plan: "solo" | "team" | "scale";
+					plan: "free" | "solo" | "team" | "scale";
 				} };
 			};
 			responses: {
@@ -4626,23 +8472,48 @@ export interface paths {
 					content: { "application/json": {
 						/** Whether this deployment sells plans and credits; without it nothing is gated */
 						available: boolean;
+						/** The plan in force. Free has the local runner, own keys and the local review brief, and no hosted reviews, cloud agent runs or credit purchases */
+						plan: {
+							id: "free" | "solo" | "team" | "scale";
+							name: string;
+							/** What puts the account on the plan; free when it has no paid subscription or comp */
+							source: "subscription" | "comp" | "free";
+							/** Cloud sandbox awake hours a month the plan includes; metering and overage arrive with cloud-run metering */
+							sandboxHoursIncluded: number;
+						};
 						subscription: {
 							plan: "solo" | "team" | "scale";
 							/** Sold before plans: Solo's limits at the original price */
 							grandfathered: boolean;
 							status: string;
-							currentPeriodEnd: string;
+							/** Epoch milliseconds */
+							currentPeriodEnd: number;
 							cancelAtPeriodEnd: boolean;
 						} | null;
 						comp: {
-							until: string | null;
+							/** Absent for a comp with no end */
+							until?: number;
 							plan: "solo" | "team" | "scale";
 						} | null;
 						/** Pull requests counted against the plan this UTC month */
 						prsThisMonth: number;
 						/** Credits that may still be bought this month without the fee */
 						feeFreeLeftUsd: number;
+						/** Cloud agent runs' sandbox hours this month against the plan */
+						sandbox: {
+							/** The UTC month, YYYY-MM */
+							month: string;
+							/** Cloud runs' settled sandbox awake hours this month, in default-instance hours */
+							usedHours: number;
+							/** The plan's included hours; past them an awake hour is charged from credits */
+							includedHours: number;
+							/** What this month's hours past the included ones cost */
+							overageUsd: number;
+							/** The price of an awake hour on the default instance past the included hours */
+							overageUsdPerHour: number;
+						};
 						offer: {
+							/** The paid plans for sale; Free is not bought */
 							plans: ({
 								id: "solo" | "team" | "scale";
 								name: string;
@@ -4651,6 +8522,8 @@ export interface paths {
 								concurrentRounds: number;
 								feeFreeCreditsUsd: number;
 								starterCreditsUsd: number;
+								/** Cloud sandbox awake hours a month the plan includes; metering and overage arrive with cloud-run metering */
+								sandboxHoursIncluded: number;
 							})[];
 							topupAmountsUsd: (number)[];
 							topupFee: {
@@ -4848,6 +8721,12 @@ export interface paths {
 						repo?: {
 							repo: string;
 							capUsd: number | null;
+							agentModels?: {
+								capUsd: number;
+								spentUsd: number;
+								heldUsd: number;
+								remainingUsd: number;
+							};
 							/** Own-key spend this month; credit-paid calls never count */
 							spentUsd: number;
 							/** Estimates held by work still running */
@@ -4900,6 +8779,8 @@ export interface paths {
 					/** owner/name of the repository whose cap to set */
 					repo?: string;
 					capUsd?: number | null;
+					/** Monthly agent model limit inside the repository cap */
+					agentCapUsd?: number | null;
 				} };
 			};
 			responses: {
@@ -4923,6 +8804,12 @@ export interface paths {
 							repo?: {
 								repo: string;
 								capUsd: number | null;
+								agentModels?: {
+									capUsd: number;
+									spentUsd: number;
+									heldUsd: number;
+									remainingUsd: number;
+								};
 								/** Own-key spend this month; credit-paid calls never count */
 								spentUsd: number;
 								/** Estimates held by work still running */
@@ -4957,6 +8844,12 @@ export interface paths {
 							repo?: {
 								repo: string;
 								capUsd: number | null;
+								agentModels?: {
+									capUsd: number;
+									spentUsd: number;
+									heldUsd: number;
+									remainingUsd: number;
+								};
 								/** Own-key spend this month; credit-paid calls never count */
 								spentUsd: number;
 								/** Estimates held by work still running */
@@ -5256,7 +9149,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/connected-apps": {
-		/** The OAuth apps connected to the account, active and recently revoked */
+		/** The OAuth apps and workload agents connected to the account, active and recently revoked */
 		get: {
 			parameters: {
 				query?: never;
@@ -5268,18 +9161,22 @@ export interface paths {
 					content: { "application/json": {
 						apps: ({
 							id: string;
-							/** oauth: granted on this server; legacy: granted before the move, honoured until it expires */
-							source: "legacy" | "oauth";
+							/** oauth: granted on this server; legacy: granted before the move; workload: issued via Workload Authorization Grant */
+							source: "legacy" | "oauth" | "workload";
 							clientName: string;
 							clientHost: string | null;
 							redirectHost: string;
+							/** Agent subject (`sub`) for a Workload Authorization Grant */
+							workloadSub?: string;
 							scopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
 							answerCarriedOver: boolean;
 							legacyOwnerScopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
-							/** ISO 8601 time */
-							createdAt: string;
-							lastUsedAt: string | null;
-							revokedAt: string | null;
+							/** Epoch milliseconds */
+							createdAt: number;
+							/** Epoch milliseconds */
+							lastUsedAt?: number;
+							/** Epoch milliseconds */
+							revokedAt?: number;
 						})[];
 					} };
 				};
@@ -5306,7 +9203,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/connected-apps/{id}": {
-		/** Disconnect an OAuth app; every token it holds stops working at once */
+		/** Disconnect an OAuth app or workload agent; every token it holds stops working at once */
 		delete: {
 			parameters: {
 				query?: never;
@@ -5319,6 +9216,46 @@ export interface paths {
 				200: {
 					content: { "application/json": {
 						revoked: boolean;
+						/** The call to make next, or what to do with the result */
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/connected-apps/{id}/restore": {
+		/** Allow a revoked workload agent again while its trusted issuer is active */
+		post: {
+			parameters: {
+				query?: never;
+				path: {
+					id: string;
+				};
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						restored: true;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
 					} };
@@ -5359,12 +9296,14 @@ export interface paths {
 						allowanceUsd: number;
 						topupUsd: number;
 						totalUsd: number;
-						allowancePeriodEnd: string | null;
+						/** Epoch milliseconds */
+						allowancePeriodEnd?: number;
 						transactions: ({
 							id: string;
 							kind: string;
 							amountUsd: number;
-							createdAt: string;
+							/** Epoch milliseconds */
+							createdAt: number;
 						})[];
 						/** The call that would act on this state, for an agent */
 						nextAction: string;
@@ -5444,6 +9383,93 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
+						enabled: boolean;
+						source: "default" | "set";
+						/** The call that would act on this state, for an agent */
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/credits-low": {
+		/** The credit balance under which the owner is alerted once (credits_low, default $5) */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** The balance in USD under which spending raises the credits_low alert */
+						thresholdUsd: number;
+						/** False when the threshold is 0, which turns the alert off */
+						enabled: boolean;
+						source: "default" | "set";
+						/** The call that would act on this state, for an agent */
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Set the credits-low alert's threshold in USD (0 turns it off, null for the default $5); needs budget:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** USD; 0 turns the alert off, null returns it to the default ($5) */
+					thresholdUsd: number | null;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** The balance in USD under which spending raises the credits_low alert */
+						thresholdUsd: number;
+						/** False when the threshold is 0, which turns the alert off */
 						enabled: boolean;
 						source: "default" | "set";
 						/** The call that would act on this state, for an agent */
@@ -5894,8 +9920,8 @@ export interface paths {
 						/** Supplied by the client asking; show it as text only */
 						clientName: string;
 						requestedScopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
-						/** ISO 8601 time */
-						expiresAt: string;
+						/** Epoch milliseconds */
+						expiresAt: number;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
 					} };
@@ -6040,6 +10066,410 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/event-endpoints": {
+		/** The account's event endpoints: kind, URL hint, event filter, state and delivery health */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						endpoints: ({
+							id: string;
+							/** https: a signed JSON POST; slack: a Slack incoming webhook, sent a message */
+							kind: "https" | "slack";
+							/** Scheme, host and a shortened path; the full URL is never returned */
+							urlHint: string;
+							/** owner/name when only that repository's events go; null for the whole account */
+							repo: string | null;
+							/** The types sent; empty sends every type */
+							events: ("task.ended" | "run.ended" | "review.completed" | "gate.changed" | "inbox.item_created")[];
+							description: string | null;
+							state: "active" | "disabled";
+							disabledReason: string | null;
+							disabledAt: number | null;
+							consecutiveFailures: number;
+							lastSuccessAt: number | null;
+							lastFailureAt: number | null;
+							lastError: string | null;
+							createdAt: number;
+							/** What to do when the endpoint is off or failing */
+							nextAction: string | null;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Add an event endpoint; the response's secret signs every event and is shown only this once. Needs repos:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** https URL of the receiver, or a Slack incoming-webhook URL with kind slack */
+					url: string;
+					/** https (default) or slack */
+					kind?: "https" | "slack";
+					/** Types to send; omit or empty for every type */
+					events?: ("task.ended" | "run.ended" | "review.completed" | "gate.changed" | "inbox.item_created")[];
+					/** owner/name: only this repository's events; omit for the whole account */
+					repo?: string;
+					description?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						endpoint: {
+							id: string;
+							/** https: a signed JSON POST; slack: a Slack incoming webhook, sent a message */
+							kind: "https" | "slack";
+							/** Scheme, host and a shortened path; the full URL is never returned */
+							urlHint: string;
+							/** owner/name when only that repository's events go; null for the whole account */
+							repo: string | null;
+							/** The types sent; empty sends every type */
+							events: ("task.ended" | "run.ended" | "review.completed" | "gate.changed" | "inbox.item_created")[];
+							description: string | null;
+							state: "active" | "disabled";
+							disabledReason: string | null;
+							disabledAt: number | null;
+							consecutiveFailures: number;
+							lastSuccessAt: number | null;
+							lastFailureAt: number | null;
+							lastError: string | null;
+							createdAt: number;
+							/** What to do when the endpoint is off or failing */
+							nextAction: string | null;
+						};
+						/** whsec_…: verify X-CodePanel-Signature with it; not returned again */
+						secret: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/event-endpoints/delete": {
+		/** Remove an event endpoint and its deliveries. Needs repos:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					endpointId: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						deleted: {
+							id: string;
+							/** https: a signed JSON POST; slack: a Slack incoming webhook, sent a message */
+							kind: "https" | "slack";
+							/** Scheme, host and a shortened path; the full URL is never returned */
+							urlHint: string;
+							/** owner/name when only that repository's events go; null for the whole account */
+							repo: string | null;
+							/** The types sent; empty sends every type */
+							events: ("task.ended" | "run.ended" | "review.completed" | "gate.changed" | "inbox.item_created")[];
+							description: string | null;
+							state: "active" | "disabled";
+							disabledReason: string | null;
+							disabledAt: number | null;
+							consecutiveFailures: number;
+							lastSuccessAt: number | null;
+							lastFailureAt: number | null;
+							lastError: string | null;
+							createdAt: number;
+							/** What to do when the endpoint is off or failing */
+							nextAction: string | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/event-endpoints/deliveries": {
+		/** An endpoint's deliveries, newest first, with each one's payload, attempts and last answer */
+		get: {
+			parameters: {
+				query: {
+					endpointId: string;
+					state?: "pending" | "delivered" | "failed";
+					limit?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						deliveries: ({
+							/** Sent as X-CodePanel-Delivery */
+							id: string;
+							/** The payload's id: the same on every endpoint; dedupe on it */
+							eventId: string;
+							type: "task.ended" | "run.ended" | "review.completed" | "gate.changed" | "inbox.item_created";
+							/** failed: given up a day after the event */
+							state: "pending" | "delivered" | "failed";
+							attempts: number;
+							/** When a pending delivery is tried next */
+							nextAttemptAt: number | null;
+							lastAttemptAt: number | null;
+							lastStatus: number | null;
+							lastError: string | null;
+							deliveredAt: number | null;
+							createdAt: number;
+							payload: Record<string, unknown>;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/event-endpoints/enable": {
+		/** Turn an endpoint back on after it was turned off for failing; its pending deliveries go out again. Needs repos:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					endpointId: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						endpoint: {
+							id: string;
+							/** https: a signed JSON POST; slack: a Slack incoming webhook, sent a message */
+							kind: "https" | "slack";
+							/** Scheme, host and a shortened path; the full URL is never returned */
+							urlHint: string;
+							/** owner/name when only that repository's events go; null for the whole account */
+							repo: string | null;
+							/** The types sent; empty sends every type */
+							events: ("task.ended" | "run.ended" | "review.completed" | "gate.changed" | "inbox.item_created")[];
+							description: string | null;
+							state: "active" | "disabled";
+							disabledReason: string | null;
+							disabledAt: number | null;
+							consecutiveFailures: number;
+							lastSuccessAt: number | null;
+							lastFailureAt: number | null;
+							lastError: string | null;
+							createdAt: number;
+							/** What to do when the endpoint is off or failing */
+							nextAction: string | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/event-endpoints/redeliver": {
+		/** Send one delivery again now, whatever its state, with the same event id. Needs repos:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					deliveryId: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						delivery: {
+							/** Sent as X-CodePanel-Delivery */
+							id: string;
+							/** The payload's id: the same on every endpoint; dedupe on it */
+							eventId: string;
+							type: "task.ended" | "run.ended" | "review.completed" | "gate.changed" | "inbox.item_created";
+							/** failed: given up a day after the event */
+							state: "pending" | "delivered" | "failed";
+							attempts: number;
+							/** When a pending delivery is tried next */
+							nextAttemptAt: number | null;
+							lastAttemptAt: number | null;
+							lastStatus: number | null;
+							lastError: string | null;
+							deliveredAt: number | null;
+							createdAt: number;
+							payload: Record<string, unknown>;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/event-endpoints/test": {
+		/** Send a signed event.test event to the endpoint now and say how the receiver answered; records nothing. Needs repos:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					endpointId: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ok: boolean;
+						status: number | null;
+						error: string | null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/feedback": {
 		/** Rate a finding (repo, pr, ref like F3) or the review; ratings holds several. An agent's verdict disputes the finding */
 		post: {
@@ -6061,6 +10491,8 @@ export interface paths {
 						dispute?: {
 							status: "pending" | "withdrawn" | "upheld" | "revised" | "closed";
 							reason?: string;
+							needs?: (string)[];
+							next?: string;
 						};
 						/** How the rating was read, when it was not as sent */
 						notice?: string;
@@ -6076,6 +10508,8 @@ export interface paths {
 							dispute?: {
 								status: "pending" | "withdrawn" | "upheld" | "revised" | "closed";
 								reason?: string;
+								needs?: (string)[];
+								next?: string;
 							};
 							/** How the rating was read, when it was not as sent */
 							notice?: string;
@@ -6160,19 +10594,58 @@ export interface paths {
 		/** Every finding on a pull request; resolved ones with includeResolved=true */
 		get: {
 			parameters: {
-				query?: never;
+				query: {
+					repo: string;
+					pr: string;
+					includeResolved?: "true" | "false";
+					detail?: "true" | "false";
+					severity?: "critical" | "warning" | "suggestion";
+					file?: string;
+				};
 				path?: never;
 			};
 			requestBody?: never;
 			responses: {
 				200: {
 					content: { "application/json": {
+						progress?: {
+							prId: string;
+							sessionId: string;
+							status: "initializing" | "reviewing" | "synthesizing" | "ready" | "chatting" | "archived" | "failed";
+							reviewers: ({
+								id: string;
+								name: string;
+								modelId: string | null;
+								status: "pending" | "thinking" | "typing" | "complete" | "error" | "skipped";
+								issuesFound?: number;
+							})[];
+							nextRoundEstimate: {
+								usd: number;
+								sample: number;
+							} | null;
+						};
 						found: boolean;
 						findings: ({
+							lineSha?: string;
+							excerpt?: {
+								firstLine: number;
+								lines: (string)[];
+							};
+							peerCheck?: {
+								keep: number;
+								reject: number;
+								forReason?: string;
+								againstReason?: string;
+							};
 							id: string;
 							ref: string | null;
 							severity: "critical" | "warning" | "suggestion";
 							status: "new" | "persisting" | "resolved";
+							file: string;
+							line: number | null;
+							message: string;
+							state: string;
+							answered: boolean;
 							dismissed: boolean;
 							dismissReason: string | null;
 							lastSeenRound: number;
@@ -6224,6 +10697,8 @@ export interface paths {
 						dispute?: {
 							status: "pending" | "withdrawn" | "upheld" | "revised" | "closed";
 							reason?: string;
+							needs?: (string)[];
+							next?: string;
 						};
 						/** One fact and the next step after this write, in two sentences or less */
 						steer?: string;
@@ -6252,7 +10727,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/findings/reopen": {
-		/** Reopen a dismissed finding, including one a later round's re-report left closed */
+		/** Reopen a dismissed finding, or one a later round's re-report left closed */
 		post: {
 			parameters: {
 				query?: never;
@@ -6270,6 +10745,146 @@ export interface paths {
 						status: "new" | "persisting" | "resolved";
 						/** One fact and the next step after this write, in two sentences or less */
 						steer?: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/fleet/live": {
+		/** Every agent live on the account, by repository: sessions that report a heartbeat and runs CodePanel started (cloud or a runner), with overlap counts and up to 200 pairs per project. Filtered peers retain overlap context from the bounded live window */
+		get: {
+			parameters: {
+				query?: {
+					repo?: string;
+					search?: string;
+					host?: "session" | "cloud" | "runner";
+					agent?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						repos: ({
+							repo: string;
+							peers: ({
+								/** The session's presence id, or the run's id */
+								id: string;
+								/** session: reports itself with report_activity; cloud or runner: a run CodePanel started */
+								host: "session" | "cloud" | "runner";
+								agent: string;
+								model?: string;
+								branch?: string;
+								headSha?: string;
+								worktree?: string;
+								/** What the session says it is doing, or the run's task title */
+								intent?: string;
+								ticket?: string;
+								taskId?: string;
+								/** A run's status */
+								status?: string;
+								usd?: number;
+								fileCount: number;
+								filesTruncated?: true;
+								files?: (string)[];
+								startedAt: number;
+								lastSeenAt: number;
+								secondsSinceSeen: number;
+							})[];
+							overlapCount?: number;
+							/** IDs of peers sharing files when pair details are capped */
+							overlappingIds?: (string)[];
+							overlaps: ({
+								a: {
+									id: string;
+									host: "session" | "cloud" | "runner";
+									agent: string;
+									branch?: string;
+								};
+								b: {
+									id: string;
+									host: "session" | "cloud" | "runner";
+									agent: string;
+									branch?: string;
+								};
+								kind: "both_editing";
+								fileCount: number;
+								files: (string)[];
+							})[];
+						})[];
+						agents: number;
+						overlapCount: number;
+						liveWindowSeconds: number;
+						filtered?: true;
+						/** Live population in scope before filters on a filtered request */
+						totalAgents?: number;
+						/** Only the newest 1,024 sessions and 1,024 runs in scope were searched. Narrow by repository. */
+						searchLimited?: true;
+						truncated?: true;
+						nextAction: "coordinate" | "continue";
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/fleet/projects": {
+		/** Active repositories with live session, cloud and runner counts and open PRs with reviews */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						projects: ({
+							id: string;
+							fullName: string;
+							sessions: number;
+							cloud: number;
+							runner: number;
+							openPrs: number;
+						})[];
 					} };
 				};
 				default: {
@@ -6351,6 +10966,7 @@ export interface paths {
 		get: {
 			parameters: {
 				query?: {
+					repo?: string;
 					segment?: "all" | "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
 					search?: string;
 					cursor?: string;
@@ -6371,6 +10987,7 @@ export interface paths {
 							teamId: string | null;
 							usd: number;
 							activeMs: number;
+							runStatus?: string | null;
 							runCount: number;
 							createdAt: number;
 							startedAt: number | null;
@@ -6416,8 +11033,8 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						/** ISO 8601 time */
-						setAt: string;
+						/** Epoch milliseconds */
+						setAt: number;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
 					} };
@@ -6448,7 +11065,11 @@ export interface paths {
 		/** GitHub repositories the caller can push to, most recently pushed first */
 		get: {
 			parameters: {
-				query?: never;
+				query?: {
+					query?: string;
+					owner?: string;
+					limit?: string;
+				};
 				path?: never;
 			};
 			requestBody?: never;
@@ -6458,12 +11079,14 @@ export interface paths {
 						/** GitHub's id for the repository; a connected repository's githubRepoId */
 						githubId: number;
 						fullName: string;
-						/** ISO 8601 time of the last push, as GitHub reports it */
-						pushedAt: string | null;
+						/** The last push, as GitHub reports it; absent for a repository never pushed to */
+						pushedAt?: number;
 						private: boolean;
 						defaultBranch: string;
 						/** Whether the caller is an admin, which connecting needs */
 						canInstallWebhook: boolean;
+						/** Whether this account already has the repository connected */
+						connected: boolean;
 					})[] };
 				};
 				default: {
@@ -6492,30 +11115,136 @@ export interface paths {
 		/** What waits on the owner across every run, grouped, with the task counts and today's spend */
 		get: {
 			parameters: {
-				query?: never;
+				query?: {
+					activity?: "recent";
+					stats?: "live";
+					cursor?: string;
+					repo?: string;
+					search?: string;
+					item?: string;
+				};
 				path?: never;
 			};
 			requestBody?: never;
 			responses: {
 				200: {
 					content: { "application/json": {
+						activity?: {
+							active: ({
+								runId: string;
+								taskId: string;
+								title: string;
+								repo: string;
+								status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+								model: string;
+								usd: number;
+								prNumber: number | null;
+								startedAt: number;
+								endedAt: number | null;
+								updatedAt: number;
+								fileCount: number;
+								filesTruncated: boolean | null;
+								checksPassed: boolean | null;
+								endReason: string | null;
+								nextAction: string;
+							})[];
+							recent: ({
+								runId: string;
+								taskId: string;
+								title: string;
+								repo: string;
+								status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+								model: string;
+								usd: number;
+								prNumber: number | null;
+								startedAt: number;
+								endedAt: number | null;
+								updatedAt: number;
+								fileCount: number;
+								filesTruncated: boolean | null;
+								checksPassed: boolean | null;
+								endReason: string | null;
+								nextAction: string;
+							})[];
+							moreActive: boolean;
+							moreRecent: boolean;
+						};
+						/** Next batch, or null at the end. Restart without cursor for newly arrived items. */
+						nextCursor: string | null;
+						/** First batch only. Matching items before batch limits, grouped by project. Null repo means account-wide. */
+						totals?: {
+							/** Earliest interrupt deadline in a clipped queue, including hidden requests, epoch ms */
+							nextDeadlineAt?: number;
+							waiting: number;
+							byProject: ({
+								repo: string | null;
+								waiting: number;
+							})[];
+						};
+						/** Server time in epoch ms for comparing deadlines */
+						asOf?: number;
+						scoped?: boolean;
 						items: ({
 							id: string;
-							kind: "permission" | "question" | "review_blocked" | "budget_stop" | "plan_stop" | "owner_end" | "rule_off" | "key_no_credits";
+							kind: "permission" | "question" | "review_blocked" | "review_paused" | "review_escalated" | "decision_escalated" | "design_objection" | "policy_baseline_alert" | "main_red_timeout" | "approval_dismiss_failed" | "budget_stop" | "plan_stop" | "owner_end" | "rule_off" | "key_no_credits" | "key_failed" | "event_endpoint_disabled" | "ticket";
 							reason: string;
 							summary: string;
 							/** How many agents this item holds up */
 							blocks: number;
 							since: number;
+							/** First interrupt deadline in epoch ms. Refresh this group before acting after that time. */
+							deadlineAt?: number;
 							targets: ({
+								/** The session the run works in (GET /api/v1/sessions/get); null for a blocked subtask or a task from before sessions */
+								sessionId: string | null;
 								runId: string;
 								taskId: string;
 								interruptId: string | null;
+								/** The ask that waits on this run, for get_ticket and answer_ticket; null for a blocked subtask */
+								ticketId: string | null;
 								title: string;
 								repo: string | null;
 								modelId: string;
 								teamId: string | null;
 							})[];
+							/** What an agent asked a person, for a ticket item */
+							ticket?: {
+								/** The ticket's id, for answer_ticket and get_ticket */
+								id: string;
+								details: string | null;
+								/** The answers to pick from; empty means a reply in words */
+								choices: (string)[];
+								/** The answer the agent suggests, with its reason */
+								suggested: string | null;
+								/** Which of choices the agent suggests */
+								suggestedChoice: string | null;
+								/** The name the agent gave itself */
+								openedBy: string | null;
+								/** The verified token's or app's name it asked through */
+								openedVia: string | null;
+								repo: string | null;
+								/** Why an agent passed it to a person; null when it was asked of a person directly */
+								escalation: string | null;
+								escalatedBy: string | null;
+							};
+							/** What a review_blocked (a blocked pull request), review_paused (blocked at the round limit), review_escalated or decision_escalated item is about; it holds up no run */
+							subject?: {
+								/** The session that holds it (GET /api/v1/sessions/get) */
+								sessionId: string | null;
+								/** owner/name, or empty string for an account-wide design_objection */
+								repo: string;
+								prNumber: number | null;
+								/** The decision's ref (D4), for decision_escalated */
+								decision: string | null;
+								/** The design artifact id, for design_objection */
+								artifactId?: string | null;
+								/** The tightening proposal id, for policy_baseline_alert */
+								proposalId?: string | null;
+								/** The repository id, for policy_baseline_alert navigation */
+								repoId?: string | null;
+								/** The ask behind it, for get_ticket and answer_ticket */
+								ticketId?: string | null;
+							};
 							nextAction: string;
 						})[];
 						cut: boolean;
@@ -6526,6 +11255,7 @@ export interface paths {
 							waiting: number;
 							succeededToday: number;
 							counted: boolean;
+							mergeSkipped?: true;
 							mergeRate: number | null;
 							mergeSample: number;
 							spentTodayUsd: number;
@@ -6671,6 +11401,11 @@ export interface paths {
 						/** The provider's last error, secrets redacted */
 						lastError: string | null;
 						modelCount: number;
+						/** Listed on CodePanel credits before account eligibility and own-key preference. Excludes refused or expired platform keys. Use list_models for current access. */
+						creditCatalog?: {
+							models: number;
+							lowCost: number;
+						};
 						consoleUrl: string;
 						fallback: {
 							provider: string;
@@ -6689,8 +11424,7 @@ export interface paths {
 						} | null;
 						/** CodePanel's own key for this provider, when it failed lately */
 						platform: {
-							/** no_credits: the account behind the key has no balance; calls are skipped for an hour after one finds it, then tried again */
-							status: "valid" | "invalid" | "expired" | "rate_limited" | "no_credits";
+							status: "valid" | "invalid" | "expired" | "rate_limited";
 							/** When the refused call failed (epoch ms); null for a plain valid or invalid */
 							at: number | null;
 						} | null;
@@ -6831,7 +11565,7 @@ export interface paths {
 							state: {
 								status: "active";
 								activatedAt: number;
-								by: "person" | "agents" | "evidence" | "disputes";
+								by: "person" | "agents" | "evidence" | "disputes" | "observed";
 							} | {
 								status: "candidate";
 								needs: string;
@@ -6843,6 +11577,17 @@ export interface paths {
 							} | {
 								status: "expired";
 								lastConfirmedAt: number;
+							} | {
+								status: "retired";
+								retiredAt: number;
+								reason: string;
+							};
+							mode: "observe" | "enforce";
+							modePinned: boolean;
+							modeReason?: string;
+							observed?: {
+								hits: number;
+								verifiedPrs: number;
 							};
 							drafted?: {
 								at: number;
@@ -6966,7 +11711,7 @@ export interface paths {
 						state: {
 							status: "active";
 							activatedAt: number;
-							by: "person" | "agents" | "evidence" | "disputes";
+							by: "person" | "agents" | "evidence" | "disputes" | "observed";
 						} | {
 							status: "candidate";
 							needs: string;
@@ -6978,6 +11723,17 @@ export interface paths {
 						} | {
 							status: "expired";
 							lastConfirmedAt: number;
+						} | {
+							status: "retired";
+							retiredAt: number;
+							reason: string;
+						};
+						mode: "observe" | "enforce";
+						modePinned: boolean;
+						modeReason?: string;
+						observed?: {
+							hits: number;
+							verifiedPrs: number;
 						};
 						drafted?: {
 							at: number;
@@ -7171,7 +11927,7 @@ export interface paths {
 							state: {
 								status: "active";
 								activatedAt: number;
-								by: "person" | "agents" | "evidence" | "disputes";
+								by: "person" | "agents" | "evidence" | "disputes" | "observed";
 							} | {
 								status: "candidate";
 								needs: string;
@@ -7183,6 +11939,17 @@ export interface paths {
 							} | {
 								status: "expired";
 								lastConfirmedAt: number;
+							} | {
+								status: "retired";
+								retiredAt: number;
+								reason: string;
+							};
+							mode: "observe" | "enforce";
+							modePinned: boolean;
+							modeReason?: string;
+							observed?: {
+								hits: number;
+								verifiedPrs: number;
 							};
 							drafted?: {
 								at: number;
@@ -7287,6 +12054,144 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/learnings/mode": {
+		/** Pin or set a learning's mode (observe or enforce) */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					repo: string;
+					ref: string;
+					mode: "observe" | "enforce";
+					pin?: boolean;
+					reason?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ref: string;
+						mode: "observe" | "enforce";
+						modePinned: boolean;
+						modeReason: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/machines": {
+		/** Machine sizes, which providers can run each now (and why not), their price in plan hours, the plan's ceiling, and the paired devices that fit */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** The account's plan id; null on Free */
+						plan: string | null;
+						/** The plan's largest cloud machine; null where the plan has no cloud runs */
+						maxMachine: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | null;
+						defaultSize: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+						providers: {
+							cloudflare: {
+								available: true;
+								sizes?: ("4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb")[];
+							} | {
+								available: false;
+								reason: string;
+							};
+							fly: {
+								available: true;
+								sizes?: ("4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb")[];
+							} | {
+								available: false;
+								reason: string;
+							};
+						};
+						sizes: ({
+							size: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+							vcpu: number;
+							memoryGib: number;
+							diskGb: number;
+							providers: ({
+								provider: "cloudflare" | "fly";
+								available: boolean;
+								/** Why it cannot run here now, and what turns it on */
+								reason: string | null;
+								/** What an awake hour costs CodePanel at the provider's rates, CPU busy */
+								usdPerHour: number;
+								/** Included plan hours an awake hour spends (the 4 GB Cloudflare machine spends 1) */
+								planHoursPerHour: number;
+							})[];
+							/** Within the account's plan's largest cloud machine */
+							includedInPlan: boolean;
+							/** The cheapest plan whose ceiling includes it */
+							smallestPlan: string | null;
+							/** Paired runners that reported at least this much memory */
+							devices: number;
+						})[];
+						devices: ({
+							runnerId: string | null;
+							name: string | null;
+							online: boolean;
+							hardware: {
+								memTotalGb: number;
+								cpuCores: number;
+								gpus: ({
+									model: string;
+									vramGb: number;
+								})[];
+							} | null;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/me": {
 		/** Who the caller is and what it may do */
 		get: {
@@ -7304,6 +12209,22 @@ export interface paths {
 						token: string | null;
 						/** What the caller may do */
 						scopes: (string)[];
+						/** The account's plan, null for a token scoped to one repository (as GET /api/v1/billing refuses it). Free has the local runner, own keys and the local review brief; hosted reviews and cloud agent runs are refused with plan_required */
+						plan: {
+							id: "free" | "solo" | "team" | "scale";
+							name: string;
+							/** free when the account has no paid subscription or comp */
+							source: "subscription" | "comp" | "free";
+							/** Pull requests counted against the plan this UTC month */
+							prsThisMonth: number;
+							/** The plan's pull requests a month before its grace; 0 on Free, which has no hosted reviews */
+							prsPerMonth: number;
+							/** Cloud sandbox awake hours a month the plan includes */
+							sandboxHoursIncluded: number;
+							/** Whether this deployment gates on plans; when false nothing is refused for the plan */
+							billingOn: boolean;
+							nextAction: string;
+						} | null;
 					} };
 				};
 				default: {
@@ -7413,13 +12334,17 @@ export interface paths {
 		/** The models the caller's keys and credits reach, with prices and the tiers they fill */
 		get: {
 			parameters: {
-				query?: never;
+				query?: {
+					lowCost?: "true" | "false";
+				};
 				path?: never;
 			};
 			requestBody?: never;
 			responses: {
 				200: {
 					content: { "application/json": ({
+						/** Agent proxy payment now, before reserves and limits. credits_first can fall back to your key. source describes discovery. */
+						agentPayment?: "credits_first" | "credits" | "own_key" | "gateway" | "unavailable";
 						provider: string;
 						providerName: string;
 						id: string;
@@ -7427,6 +12352,8 @@ export interface paths {
 						source: "own_key" | "credits";
 						inputUsdPerMTok: number | null;
 						outputUsdPerMTok: number | null;
+						/** Low-cost comparison, 10000 input and 1000 output tokens, excluding machine time */
+						sampleCallUsd?: number;
 						/** One reviewer call of production's median size */
 						typicalCallUsd: number | null;
 						/** Cost tiers that suggest this model for its provider */
@@ -7632,6 +12559,166 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/notifications": {
+		/** The account's open incidents (a dead key, ...) with whether and when the owner was emailed, and the email preferences */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						items: ({
+							id: string;
+							/** key_failed, key_no_credits, platform_key_failed, ... */
+							kind: string;
+							category: "action_required" | "security" | "operations";
+							/** What it is about, such as a provider id */
+							subject: string;
+							summary: string;
+							since: number;
+							lastSeen: number;
+							occurrences: number;
+							emailStatus: "pending" | "sent" | "skipped" | "failed";
+							/** Why it was not emailed, or why the last send failed: a reason code */
+							emailNote: string | null;
+							emailedAt: number | null;
+							fixUrl: string;
+							nextAction: string;
+						})[];
+						preferences: ({
+							category: "action_required" | "security" | "operations";
+							email: boolean;
+							/** Security emails cannot be turned off */
+							alwaysOn: boolean;
+						})[];
+						email: {
+							/** Where CodePanel's emails go: the account's address */
+							address: string | null;
+							/** Set while no email goes to the address: it bounced, was reported as spam, or unsubscribed from everything. DELETE /notifications/suppression lifts it */
+							suppressed: {
+								reason: "bounce" | "complaint" | "unsubscribe_all";
+								since: number;
+							} | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/notifications/preferences": {
+		/** Turn email for one category on or off (security stays on) */
+		put: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					category: "action_required" | "security" | "operations";
+					email: boolean;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						preferences: ({
+							category: "action_required" | "security" | "operations";
+							email: boolean;
+							/** Security emails cannot be turned off */
+							alwaysOn: boolean;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/notifications/suppression": {
+		/** Email the account's address again after it bounced, was reported as spam or unsubscribed from everything */
+		delete: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** False when the address was not suppressed */
+						lifted: boolean;
+						email: {
+							/** Where CodePanel's emails go: the account's address */
+							address: string | null;
+							/** Set while no email goes to the address: it bounced, was reported as spam, or unsubscribed from everything. DELETE /notifications/suppression lifts it */
+							suppressed: {
+								reason: "bounce" | "complaint" | "unsubscribe_all";
+								since: number;
+							} | null;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/oauth/consent/describe": {
 		/** Describe a signed OAuth authorization request for the consent page (signed-in browser session only) */
 		post: {
@@ -7684,6 +12771,177 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/outcomes": {
+		/** Post-merge outcomes recorded for a repository (incidents, reverts, fix-forwards, canary blocks, deploy rollbacks; ?repo=owner/name&days=30) */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+					days?: string;
+					kind?: "incident" | "revert" | "fix_forward" | "canary_block" | "deploy_rollback";
+					includeInvalid?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						repo: string;
+						days: number;
+						since: number;
+						counts: {
+							total: number;
+							invalid: number;
+							byKind: {
+								incident: number;
+								revert: number;
+								fix_forward: number;
+								canary_block: number;
+								deploy_rollback: number;
+							};
+						};
+						outcomes: ({
+							/** O3 */
+							ref: string;
+							kind: "incident" | "revert" | "fix_forward" | "canary_block" | "deploy_rollback";
+							source: "api" | "mcp" | "cli" | "dashboard" | "webhook";
+							occurredAt: number;
+							prNumber: number | null;
+							commitSha: string | null;
+							title: string;
+							note: string | null;
+							externalId: string | null;
+							url: string | null;
+							actorAgent: string | null;
+							markedInvalid: {
+								at: number;
+								agent: string | null;
+								note: string | null;
+							} | null;
+							createdAt: number;
+						})[];
+						truncated: boolean;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Record a post-merge outcome against a repository and optional PR/commit (repo, kind, title, ...) */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						outcome: {
+							/** O3 */
+							ref: string;
+							kind: "incident" | "revert" | "fix_forward" | "canary_block" | "deploy_rollback";
+							source: "api" | "mcp" | "cli" | "dashboard" | "webhook";
+							occurredAt: number;
+							prNumber: number | null;
+							commitSha: string | null;
+							title: string;
+							note: string | null;
+							externalId: string | null;
+							url: string | null;
+							actorAgent: string | null;
+							markedInvalid: {
+								at: number;
+								agent: string | null;
+								note: string | null;
+							} | null;
+							createdAt: number;
+						};
+						deduplicated: boolean;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/outcomes/mark": {
+		/** Mark a recorded outcome as invalid (repo, ref like O3, note, agent), or with invalid false restore it */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ref: string;
+						invalid: boolean;
+						outcome: "marked" | "unmarked" | "unchanged";
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/panels": {
 		/** The caller's panels with their seats and readiness; ?repo= or ?panelId= for one */
 		get: {
@@ -7695,11 +12953,11 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": ({
-						_id: string;
+						id: string;
 						name: string;
 						isDefault: boolean;
 						reviewers: ({
-							_id: string;
+							id: string;
 							name: string;
 							slug: string;
 							description?: string;
@@ -7709,6 +12967,12 @@ export interface paths {
 							reasoningEffort?: string;
 							/** Kept on this tier's newest model by the nightly follow job; absent when pinned */
 							followTier?: "economy" | "balanced" | "frontier";
+							/** A reviewer's models to run on, in order, when its own model's provider fails it; null: chosen from the panel's other providers; []: none. Absent for the orchestrator. */
+							fallbacks?: ({
+								provider: string;
+								modelId: string;
+								reasoningEffort?: string;
+							})[] | null;
 							lastMove?: {
 								fromModelId: string;
 								toModelId: string;
@@ -7739,7 +13003,7 @@ export interface paths {
 							warnings?: (string)[];
 						})[];
 						orchestrator: {
-							_id: string;
+							id: string;
 							name: string;
 							slug: string;
 							description?: string;
@@ -7749,6 +13013,12 @@ export interface paths {
 							reasoningEffort?: string;
 							/** Kept on this tier's newest model by the nightly follow job; absent when pinned */
 							followTier?: "economy" | "balanced" | "frontier";
+							/** A reviewer's models to run on, in order, when its own model's provider fails it; null: chosen from the panel's other providers; []: none. Absent for the orchestrator. */
+							fallbacks?: ({
+								provider: string;
+								modelId: string;
+								reasoningEffort?: string;
+							})[] | null;
 							lastMove?: {
 								fromModelId: string;
 								toModelId: string;
@@ -8042,7 +13312,7 @@ export interface paths {
 		};
 	};
 	"/api/v1/panels/members/update": {
-		/** Change a seat's model, effort, name, instructions, scope or tier; refused whole */
+		/** Change a seat's model, effort, name, instructions, scope, tier or fallbacks; refused whole */
 		post: {
 			parameters: {
 				query?: never;
@@ -8062,6 +13332,11 @@ export interface paths {
 						exclude: (string)[];
 					} | null;
 					followTier?: "economy" | "balanced" | "frontier" | null;
+					fallbacks?: ({
+						provider: string;
+						modelId: string;
+						reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+					})[] | null;
 				} };
 			};
 			responses: {
@@ -8070,7 +13345,7 @@ export interface paths {
 						ok: true;
 						applied: true;
 						member: {
-							_id: string;
+							id: string;
 							name: string;
 							slug: string;
 							description?: string;
@@ -8080,6 +13355,12 @@ export interface paths {
 							reasoningEffort?: string;
 							/** Kept on this tier's newest model by the nightly follow job; absent when pinned */
 							followTier?: "economy" | "balanced" | "frontier";
+							/** A reviewer's models to run on, in order, when its own model's provider fails it; null: chosen from the panel's other providers; []: none. Absent for the orchestrator. */
+							fallbacks?: ({
+								provider: string;
+								modelId: string;
+								reasoningEffort?: string;
+							})[] | null;
 							lastMove?: {
 								fromModelId: string;
 								toModelId: string;
@@ -8153,7 +13434,7 @@ export interface paths {
 					content: { "application/json": {
 						agentId: string;
 						member: {
-							_id: string;
+							id: string;
 							name: string;
 							slug: string;
 							description?: string;
@@ -8163,6 +13444,12 @@ export interface paths {
 							reasoningEffort?: string;
 							/** Kept on this tier's newest model by the nightly follow job; absent when pinned */
 							followTier?: "economy" | "balanced" | "frontier";
+							/** A reviewer's models to run on, in order, when its own model's provider fails it; null: chosen from the panel's other providers; []: none. Absent for the orchestrator. */
+							fallbacks?: ({
+								provider: string;
+								modelId: string;
+								reasoningEffort?: string;
+							})[] | null;
 							lastMove?: {
 								fromModelId: string;
 								toModelId: string;
@@ -8426,7 +13713,7 @@ export interface paths {
 					content: { "application/json": {
 						agentId: string;
 						member: {
-							_id: string;
+							id: string;
 							name: string;
 							slug: string;
 							description?: string;
@@ -8436,6 +13723,12 @@ export interface paths {
 							reasoningEffort?: string;
 							/** Kept on this tier's newest model by the nightly follow job; absent when pinned */
 							followTier?: "economy" | "balanced" | "frontier";
+							/** A reviewer's models to run on, in order, when its own model's provider fails it; null: chosen from the panel's other providers; []: none. Absent for the orchestrator. */
+							fallbacks?: ({
+								provider: string;
+								modelId: string;
+								reasoningEffort?: string;
+							})[] | null;
 							lastMove?: {
 								fromModelId: string;
 								toModelId: string;
@@ -9302,6 +14595,820 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/policy": {
+		/** Default-branch merge policy rules, nested files, system profile, observe progress, and validation errors */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+					refresh?: "true" | "false";
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** Repository as owner/name */
+						repo: string;
+						defaultBranch: string;
+						rootFile: string | null;
+						systemProfile: string | null;
+						nestedFiles: (string)[];
+						claudeApprovalsPresent: boolean;
+						importFindingsFrom: (string)[];
+						rules: ({
+							id: string;
+							purpose: string;
+							paths: (string)[];
+							mode: "observe" | "enforce";
+							effectiveMode: "observe" | "enforce";
+							observedPrCount: number;
+							observedDays: number;
+							overridable: boolean;
+							sensitive: boolean;
+							sourceFile: string;
+							verdict: {
+								gate?: "off" | "critical" | "warning_high" | "warning" | "all";
+								codepanel?: "approves" | "comments";
+								humans?: number;
+								independent?: boolean;
+								allowAuthorInLoop?: boolean;
+								owners?: (string)[];
+							};
+						})[];
+						errors: ({
+							code: "invalid_policy";
+							file: string;
+							ruleId?: string;
+							message: string;
+							fallbackApplied?: string;
+						})[];
+						syncedAt: number | null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/policy/backtest": {
+		/** Backtest default-branch or candidate `.codepanel/policy.yml` against historical merged PRs, escapes, and outcomes */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Repository as owner/name */
+					repo: string;
+					policyYaml?: string;
+					systemMd?: string;
+					days?: number;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						status: "insufficient_data";
+						reason: string;
+						totalPrs: number;
+						recordedOutcomes: number;
+						minPrsRequired: number;
+					} | {
+						status: "ready";
+						totalPrs: number;
+						recordedOutcomes: number;
+						overall: {
+							totalPrs: number;
+							positiveEvents: number;
+							escapeRecall: number;
+							escalationRate: number;
+							diffVsCurrentGate: number;
+						};
+						train: {
+							totalPrs: number;
+							positiveEvents: number;
+							escapeRecall: number;
+							escalationRate: number;
+							diffVsCurrentGate: number;
+						};
+						heldOut: {
+							totalPrs: number;
+							positiveEvents: number;
+							escapeRecall: number;
+							escalationRate: number;
+							diffVsCurrentGate: number;
+						};
+						byTier: {
+							"0": {
+								prs: number;
+								escapes: number;
+							};
+							"1": {
+								prs: number;
+								escapes: number;
+							};
+							"2": {
+								prs: number;
+								escapes: number;
+							};
+						};
+						diffExamples: ({
+							prNumber: number;
+							hadEscapeOrOutcome: boolean;
+							candidateGate: "off" | "critical" | "warning_high" | "warning" | "all";
+							humansRequired: number;
+							matchedRuleIds: (string)[];
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/policy/break-glass": {
+		/** Declare an audited incident break-glass waiver on a pull request when default-branch policy defines a break_glass rule */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Repository as owner/name */
+					repo: string;
+					pr: number;
+					incidentId: string;
+					reason?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ok: true;
+						eventId: string;
+						incidentId: string;
+						declaredBy: string;
+						declaredSource: "api" | "mcp" | "dashboard" | "comment" | "connector";
+						postMergeFollowUpQueued: boolean;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/policy/incident-tokens": {
+		/** List repository-scoped incident connector tokens */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						tokens: ({
+							id: string;
+							name: string;
+							serviceName: string | null;
+							tokenPrefix: string;
+							lastUsedAt: number | null;
+							revokedAt: number | null;
+							createdAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Mint a single-repository incident connector token (returned once); owner session only */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Repository as owner/name */
+					repo: string;
+					name: string;
+					serviceName?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						token: string;
+						item: {
+							id: string;
+							name: string;
+							serviceName: string | null;
+							tokenPrefix: string;
+							lastUsedAt: number | null;
+							revokedAt: number | null;
+							createdAt: number;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Revoke a repository-scoped incident connector token; owner session only */
+		delete: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Repository as owner/name */
+					repo: string;
+					tokenId: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ok: true;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/policy/proposals": {
+		/** List HX-11 backtested observe-mode policy tightening proposals for a repository */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+					status?: "open" | "all";
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** Repository as owner/name */
+						repo: string;
+						proposals: ({
+							id: string;
+							triggerKind: "tier0_escape" | "baseline_regression";
+							status: "open" | "accepted" | "dismissed";
+							tier: 0 | 1 | 2;
+							ruleId: string | null;
+							pathPrefix: string;
+							proposedRuleId: string;
+							proposedYaml: string;
+							proposedSystemMdNote: string | null;
+							evidence: {
+								windowDays: number;
+								mergedPrs: number;
+								escapedPrs: number;
+								escapes: number;
+								outcomes: number;
+								escapeRatePer100: number | null;
+								baselineRatePer100: number | null;
+								culpritPrNumbers: (number)[];
+								samplePaths: (string)[];
+							};
+							backtest: {
+								status: "insufficient_data";
+								reason: string;
+								totalPrs: number;
+								recordedOutcomes: number;
+								minPrsRequired: number;
+							} | {
+								status: "ready";
+								totalPrs: number;
+								recordedOutcomes: number;
+								overall: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								train: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								heldOut: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								byTier: {
+									"0": {
+										prs: number;
+										escapes: number;
+									};
+									"1": {
+										prs: number;
+										escapes: number;
+									};
+									"2": {
+										prs: number;
+										escapes: number;
+									};
+								};
+								diffExamples: ({
+									prNumber: number;
+									hadEscapeOrOutcome: boolean;
+									candidateGate: "off" | "critical" | "warning_high" | "warning" | "all";
+									humansRequired: number;
+									matchedRuleIds: (string)[];
+								})[];
+							};
+							resolvedAt: number | null;
+							resolvedByAgent: string | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/policy/proposals/check": {
+		/** Run tier-segmented escape baseline check and draft backtested observe-mode policy tightening proposals */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Repository as owner/name */
+					repo: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** Repository as owner/name */
+						repo: string;
+						checkedAt: number;
+						truncated: boolean;
+						created: number;
+						updated: number;
+						openProposals: ({
+							id: string;
+							triggerKind: "tier0_escape" | "baseline_regression";
+							status: "open" | "accepted" | "dismissed";
+							tier: 0 | 1 | 2;
+							ruleId: string | null;
+							pathPrefix: string;
+							proposedRuleId: string;
+							proposedYaml: string;
+							proposedSystemMdNote: string | null;
+							evidence: {
+								windowDays: number;
+								mergedPrs: number;
+								escapedPrs: number;
+								escapes: number;
+								outcomes: number;
+								escapeRatePer100: number | null;
+								baselineRatePer100: number | null;
+								culpritPrNumbers: (number)[];
+								samplePaths: (string)[];
+							};
+							backtest: {
+								status: "insufficient_data";
+								reason: string;
+								totalPrs: number;
+								recordedOutcomes: number;
+								minPrsRequired: number;
+							} | {
+								status: "ready";
+								totalPrs: number;
+								recordedOutcomes: number;
+								overall: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								train: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								heldOut: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								byTier: {
+									"0": {
+										prs: number;
+										escapes: number;
+									};
+									"1": {
+										prs: number;
+										escapes: number;
+									};
+									"2": {
+										prs: number;
+										escapes: number;
+									};
+								};
+								diffExamples: ({
+									prNumber: number;
+									hadEscapeOrOutcome: boolean;
+									candidateGate: "off" | "critical" | "warning_high" | "warning" | "all";
+									humansRequired: number;
+									matchedRuleIds: (string)[];
+								})[];
+							};
+							resolvedAt: number | null;
+							resolvedByAgent: string | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/policy/proposals/resolve": {
+		/** Accept, dismiss (14d cooldown), or reopen a policy tightening proposal */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Repository as owner/name */
+					repo: string;
+					proposalId: string;
+					status: "open" | "accepted" | "dismissed";
+					note?: string;
+					agent?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						proposal: {
+							id: string;
+							triggerKind: "tier0_escape" | "baseline_regression";
+							status: "open" | "accepted" | "dismissed";
+							tier: 0 | 1 | 2;
+							ruleId: string | null;
+							pathPrefix: string;
+							proposedRuleId: string;
+							proposedYaml: string;
+							proposedSystemMdNote: string | null;
+							evidence: {
+								windowDays: number;
+								mergedPrs: number;
+								escapedPrs: number;
+								escapes: number;
+								outcomes: number;
+								escapeRatePer100: number | null;
+								baselineRatePer100: number | null;
+								culpritPrNumbers: (number)[];
+								samplePaths: (string)[];
+							};
+							backtest: {
+								status: "insufficient_data";
+								reason: string;
+								totalPrs: number;
+								recordedOutcomes: number;
+								minPrsRequired: number;
+							} | {
+								status: "ready";
+								totalPrs: number;
+								recordedOutcomes: number;
+								overall: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								train: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								heldOut: {
+									totalPrs: number;
+									positiveEvents: number;
+									escapeRecall: number;
+									escalationRate: number;
+									diffVsCurrentGate: number;
+								};
+								byTier: {
+									"0": {
+										prs: number;
+										escapes: number;
+									};
+									"1": {
+										prs: number;
+										escapes: number;
+									};
+									"2": {
+										prs: number;
+										escapes: number;
+									};
+								};
+								diffExamples: ({
+									prNumber: number;
+									hadEscapeOrOutcome: boolean;
+									candidateGate: "off" | "critical" | "warning_high" | "warning" | "all";
+									humansRequired: number;
+									matchedRuleIds: (string)[];
+								})[];
+							};
+							resolvedAt: number | null;
+							resolvedByAgent: string | null;
+							resolutionNote: string | null;
+							createdAt: number;
+							updatedAt: number;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/policy/pull": {
+		/** Policy verdict for a pull request: matched rules, required signals, human tier, carryover, and break-glass state */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+					pr: string;
+					refresh?: "true" | "false";
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						prNumber: number;
+						headSha: string;
+						matchedRuleIds: (string)[];
+						effectiveGate: "off" | "critical" | "warning_high" | "warning" | "all";
+						codepanelAction: "approves" | "comments";
+						humansRequired: number;
+						humansSatisfied: number;
+						missingHumans: number;
+						missingOwners: (string)[];
+						/** Human logins approving this head when evaluated live; omitted ([]) on stored cached summaries. */
+						approvers: (string)[];
+						signals: ({
+							name: string;
+							kind: "check" | "review";
+							appId?: number;
+							login?: string;
+							required: boolean;
+							passed: boolean;
+							reason: string;
+						})[];
+						missingSignals: (string)[];
+						classifiers: {
+							risk: "low" | "medium" | "high";
+							architecture: boolean;
+							decision: boolean;
+							breakGlass: boolean;
+							reasons: (string)[];
+						};
+						carryover: {
+							deterministicCarryover: boolean;
+							carryoverRecommended: boolean;
+							reason: string;
+						};
+						breakGlassActive: boolean;
+						invalidPolicyErrors: ({
+							code: "invalid_policy";
+							file: string;
+							ruleId?: string;
+							message: string;
+							fallbackApplied?: string;
+						})[];
+						observedShadow: ({
+							ruleId: string;
+							purpose: string;
+							wouldGate: "off" | "critical" | "warning_high" | "warning" | "all";
+							wouldHumans: number;
+							wouldCodepanel: "approves" | "comments";
+							differsFromEnforced: boolean;
+						})[];
+						passed: boolean;
+						summary: string;
+						evaluatedAt: number;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/precision-audit": {
 		/** The weekly random sample of a repository's posted findings a person audits, and its precision (?repo=owner/name&week=2026-W43) */
 		get: {
@@ -9412,6 +15519,11 @@ export interface paths {
 						lastValidatedAt: number | null;
 						/** The provider's last error, secrets redacted */
 						lastError: string | null;
+						/** Listed on CodePanel credits before account eligibility and own-key preference. Excludes refused or expired platform keys. Use list_models for current access. */
+						creditCatalog?: {
+							models: number;
+							lowCost: number;
+						};
 						consoleUrl: string;
 						fallback: {
 							provider: string;
@@ -9430,8 +15542,7 @@ export interface paths {
 						} | null;
 						/** CodePanel's own key for this provider, when it failed lately */
 						platform: {
-							/** no_credits: the account behind the key has no balance; calls are skipped for an hour after one finds it, then tried again */
-							status: "valid" | "invalid" | "expired" | "rate_limited" | "no_credits";
+							status: "valid" | "invalid" | "expired" | "rate_limited";
 							/** When the refused call failed (epoch ms); null for a plain valid or invalid */
 							at: number | null;
 						} | null;
@@ -9680,8 +15791,58 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/public/agents": {
+		/** The published outcomes of an agent's answered findings by reviewer model (agent), or each agent's row for one reviewer model (route and modelId); no sign-in */
+		get: {
+			parameters: {
+				query?: {
+					agent?: string;
+					route?: string;
+					modelId?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** When the figures were counted; null until a run has published one */
+						updated: string | null;
+						rows: ({
+							agent: string;
+							route: string;
+							modelId: string;
+							findings: number;
+							fixedShare: number;
+							dismissedShare: number;
+							disputedShare: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/quality": {
-		/** A repository's verified review precision, and how its review loop converged on the pull requests merged in the window (?repo=owner/name&days=30, at most 90) */
+		/** A repository's verified review precision, loop convergence, and empirical DevEx/outcome metrics on merged pull requests (?repo=owner/name&days=30, at most 90) */
 		get: {
 			parameters: {
 				query: {
@@ -9963,6 +16124,55 @@ export interface paths {
 							};
 							[key: string]: unknown;
 						};
+						devex: {
+							pullRequests: number;
+							truncated: boolean;
+							roundsP95: number | null;
+							medianHoursToGreen: number | null;
+							medianHoursToMerge: number | null;
+							medianHoursToDeploy: number | null;
+							reverts: number;
+							revertsPer1000: number | null;
+							outcomes: {
+								total: number;
+								byKind: {
+									incident: number;
+									revert: number;
+									fix_forward: number;
+									canary_block: number;
+									deploy_rollback: number;
+								};
+							};
+							humanTierShare: {
+								evaluated: number;
+								tier0: number;
+								tier1: number;
+								tier2Plus: number;
+								unclassified: number;
+								oneHumanOrFewerPct: number | null;
+								zeroHumanPct: number | null;
+							};
+							tierEscapes: ({
+								tier: "0" | "1" | "2" | "unclassified";
+								mergedPrs: number;
+								escapes: number;
+								escapedPrs: number;
+								reverts: number;
+								outcomes: number;
+								escapeRatePer100: number | null;
+								revertRatePer1000: number | null;
+							})[];
+							ruleEscapes: ({
+								ruleId: string;
+								tier: 0 | 1 | 2 | null;
+								mergedPrs: number;
+								escapes: number;
+								escapedPrs: number;
+								reverts: number;
+								outcomes: number;
+								escapeRatePer100: number | null;
+							})[];
+						};
 					} };
 				};
 				default: {
@@ -9998,7 +16208,7 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": ({
-						_id: string;
+						id: string;
 						githubOwner: string;
 						githubName: string;
 						githubFullName: string;
@@ -10038,6 +16248,10 @@ export interface paths {
 							};
 							panelId?: string;
 							gate?: "off" | "critical" | "warning_high" | "warning" | "all";
+							/** Absent means enforce */
+							gateMode?: "enforce" | "advisory" | "external";
+							/** Absent means pass */
+							noVerdict?: "pass" | "hold";
 							agentFiles?: boolean;
 							reviewSwitches?: Record<string, boolean>;
 							escalation?: {
@@ -10054,6 +16268,11 @@ export interface paths {
 								maxAttempts?: number;
 							};
 							autoApproveOnPass?: boolean;
+							/** Non-approving PR Steward mode (`HX-12`) */
+							steward?: boolean;
+							/** Pause automated wakes and re-queues while default branch checks fail (`HX-12`; defaults true) */
+							pauseOnRedMain?: boolean;
+							descriptionRulesBlock?: boolean;
 							convergence?: {
 								settleAfterGreen?: boolean;
 								orchestratorAdvisory?: boolean;
@@ -10065,6 +16284,17 @@ export interface paths {
 									by: string;
 									at: number;
 								}>;
+						};
+						defaultBranchHealth?: {
+							branch: string;
+							status: "unknown" | "green" | "red";
+							headSha?: string;
+							since?: number;
+							updatedAt: number;
+							failingNames?: (string)[];
+							fixTaskId?: string;
+							timeoutAlertedAt?: number;
+							resumedManuallyAt?: number;
 						};
 						/** GitHub's public id of the repository's hook */
 						webhookId?: string;
@@ -10155,9 +16385,10 @@ export interface paths {
 							id: string;
 							name: string;
 							prefix: string;
-							/** ISO 8601 time */
-							createdAt: string;
-							lastUsedAt: string | null;
+							/** Epoch milliseconds */
+							createdAt: number;
+							/** Epoch milliseconds */
+							lastUsedAt?: number;
 						})[];
 					} };
 				};
@@ -10352,7 +16583,7 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						_id: string;
+						id: string;
 						githubOwner: string;
 						githubName: string;
 						githubFullName: string;
@@ -10392,6 +16623,10 @@ export interface paths {
 							};
 							panelId?: string;
 							gate?: "off" | "critical" | "warning_high" | "warning" | "all";
+							/** Absent means enforce */
+							gateMode?: "enforce" | "advisory" | "external";
+							/** Absent means pass */
+							noVerdict?: "pass" | "hold";
 							agentFiles?: boolean;
 							reviewSwitches?: Record<string, boolean>;
 							escalation?: {
@@ -10408,6 +16643,11 @@ export interface paths {
 								maxAttempts?: number;
 							};
 							autoApproveOnPass?: boolean;
+							/** Non-approving PR Steward mode (`HX-12`) */
+							steward?: boolean;
+							/** Pause automated wakes and re-queues while default branch checks fail (`HX-12`; defaults true) */
+							pauseOnRedMain?: boolean;
+							descriptionRulesBlock?: boolean;
 							convergence?: {
 								settleAfterGreen?: boolean;
 								orchestratorAdvisory?: boolean;
@@ -10419,6 +16659,17 @@ export interface paths {
 									by: string;
 									at: number;
 								}>;
+						};
+						defaultBranchHealth?: {
+							branch: string;
+							status: "unknown" | "green" | "red";
+							headSha?: string;
+							since?: number;
+							updatedAt: number;
+							failingNames?: (string)[];
+							fixTaskId?: string;
+							timeoutAlertedAt?: number;
+							resumedManuallyAt?: number;
 						};
 						/** GitHub's public id of the repository's hook */
 						webhookId?: string;
@@ -10517,9 +16768,66 @@ export interface paths {
 					content: { "application/json": {
 						repoId: string;
 						fullName: string;
+						/** Whether the repository's row records an installed hook */
 						webhookInstalled: boolean;
+						/** true: a GitHub lookup during this call confirmed the App covers the repository; false: one said it does not (always with the app_not_installed blocker); null: not checked (no lookup made, as for an already connected repository, a timeout, or no GitHub sign-in), which adds no blocker */
+						appInstalled: boolean | null;
+						/** Whether a new pull request will be reviewed: no blockers */
+						ready: boolean;
+						blockers: ({
+							/** github_not_linked, app_not_installed, app_check_unavailable, app_auth_failed, webhook_missing, auto_review_off, triggers_off, plan_required, plan_limit, provider_key_missing, credits_required, panel_not_ready, setup_incomplete (connected, but the panel and settings were not applied; call again), or the reason a panel apply was refused. github_not_linked on an already connected repository is a note and leaves ready alone */
+							code: string;
+							message: string;
+							nextAction: string;
+							/** api: an agent can clear it with this API; browser or github: a person does it there (keys and billing stay in the browser) */
+							fixIn: "api" | "browser" | "github";
+						})[];
+						/** The panel the repository reviews with; null while there is nothing to seed one from */
+						panelId: string | null;
 						/** What to do next to set the repository up for coding agents; empty when done */
 						nextSteps: (string)[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/repos/default-branch/resume": {
+		/** Manually resume PR wakes and merge-queue re-queues paused while the default branch is red */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					repo: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ok: true;
+						resumedAt: number;
+						resumedPrs: number;
 					} };
 				};
 				default: {
@@ -10584,6 +16892,63 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/repos/health": {
+		/** Structural health for a repository (?repo): congestion hotspots, active session overlaps, escape rate and Inbox escalations */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						repo: string;
+						windowDays: number;
+						prCount: number;
+						activeSessions: number;
+						escapeCount: number;
+						escapeRate: number;
+						hotspots: ({
+							path: string;
+							touches: number;
+							share: number;
+							overlappingSessions: number;
+							recommendation: string;
+						})[];
+						escalations: ({
+							kind: "congestion_hotspot" | "surface_sprawl" | "escape_rate_spike";
+							severity: "warning" | "critical";
+							title: string;
+							evidence: string;
+							nextAction: string;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/repos/last-reviews": {
 		/** Each repository's latest round and what is still open on its recent pull requests */
 		get: {
@@ -10598,7 +16963,7 @@ export interface paths {
 						/** Each of the caller's repositories by id: its latest round, or null when it has none */
 						reviews: Record<string, {
 								sessionId: string;
-								status: string;
+								status: "initializing" | "reviewing" | "synthesizing" | "ready" | "chatting" | "archived" | "failed";
 								createdAt: number;
 								prNumber: number | null;
 								prTitle: string | null;
@@ -10653,7 +17018,7 @@ export interface paths {
 							name: string;
 							fullName: string;
 							/** Whether its pull requests get reviewed on their own */
-							health: string;
+							health: "disconnected" | "no_events" | "paused" | "commands_only" | "no_status" | "live";
 							source: "webhook" | "app" | null;
 							/** It reviews with the account's default panel */
 							usesDefault: boolean;
@@ -10667,6 +17032,61 @@ export interface paths {
 						})[];
 						/** More than 100 repositories, so some are left out */
 						truncated: boolean;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/repos/readiness": {
+		/** Check automatic review readiness and blockers without changing the repository, creating a panel or running a review */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						repo: string;
+						/** Whether the repository's row records an installed hook */
+						webhookInstalled: boolean;
+						/** Whether the installation binding or a GitHub lookup confirms App access. Null without a configured App or on a failed check (app_check_unavailable or app_auth_failed blocks readiness). */
+						appInstalled: boolean | null;
+						/** Whether a new pull request will be reviewed: no blockers */
+						ready: boolean;
+						blockers: ({
+							/** github_not_linked, app_not_installed, app_check_unavailable, app_auth_failed, webhook_missing, auto_review_off, triggers_off, plan_required, plan_limit, provider_key_missing, credits_required, panel_not_ready, setup_incomplete (connected, but the panel and settings were not applied; call again), or the reason a panel apply was refused. github_not_linked on an already connected repository is a note and leaves ready alone */
+							code: string;
+							message: string;
+							nextAction: string;
+							/** api: an agent can clear it with this API; browser or github: a person does it there (keys and billing stay in the browser) */
+							fixIn: "api" | "browser" | "github";
+						})[];
+						/** The existing panel, or null if none exists yet. A ready repository without a panel gets a starter panel on its first review. */
+						panelId: string | null;
+						nextAction: string;
 					} };
 				};
 				default: {
@@ -10721,6 +17141,12 @@ export interface paths {
 								failingSince?: number;
 							};
 							systemPrompt?: string;
+							/** Models to run on, in order, when this reviewer's own fails it; null: chosen from the panel; []: none */
+							fallbacks?: ({
+								provider: string;
+								modelId: string;
+								reasoningEffort?: string;
+							})[] | null;
 						})[];
 						orchestrator: {
 							agentId: string;
@@ -11395,6 +17821,11 @@ export interface paths {
 						exclude: (string)[];
 					} | null;
 					followTier?: "economy" | "balanced" | "frontier" | null;
+					fallbacks?: ({
+						provider: string;
+						modelId: string;
+						reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+					})[] | null;
 					repo: string;
 				} };
 			};
@@ -11468,6 +17899,10 @@ export interface paths {
 					};
 					panelId?: string | null;
 					gate?: "off" | "critical" | "warning_high" | "warning" | "all";
+					/** Who decides the merge: enforce (the CodePanel status holds it), advisory (the status always passes and carries the verdict) or external (the repository's own gate reads the verdict); a token may only set enforce */
+					gateMode?: "enforce" | "advisory" | "external";
+					/** hold: a commit whose review failed, was refused or lost a reviewer seat fails the gate as "No verdict" instead of passing; a token may set hold but not pass */
+					noVerdict?: "pass" | "hold";
 					agentFiles?: boolean;
 					reviewSwitches?: Record<string, boolean | null>;
 					escalation?: {
@@ -11484,6 +17919,11 @@ export interface paths {
 						maxAttempts?: number;
 					} | null;
 					autoApproveOnPass?: boolean;
+					/** Non-approving PR Steward mode (`HX-12`) */
+					steward?: boolean;
+					/** Pause automated wakes and re-queues while default branch checks fail (`HX-12`; defaults true) */
+					pauseOnRedMain?: boolean;
+					descriptionRulesBlock?: boolean;
 					/** Convergence switches: true turns one on, false or null off */
 					convergence?: {
 						settleAfterGreen?: boolean | null;
@@ -11530,6 +17970,177 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/repos/setup": {
+		/** Connect a repository, ensure and apply its panel and turn automatic review on, in one idempotent call */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					repo: string;
+					/** How much to spend: picks the model tiers. Default medium */
+					cost?: "low" | "medium" | "high";
+					/** How thorough: picks the roles and effort. Default medium */
+					quality?: "low" | "medium" | "high";
+					/** Automatic review rounds per pull request (1-50) */
+					maxAutoRounds?: number;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						repo: string;
+						/** connected by this call, already live before it, or not connected (blockers says why) */
+						connected: "connected" | "already_connected" | "not_connected";
+						/** true: a GitHub lookup during this call confirmed the App covers the repository; false: one said it does not (always with the app_not_installed blocker); null: not checked (no lookup made, as for an already connected repository, a timeout, or no GitHub sign-in), which adds no blocker */
+						appInstalled: boolean | null;
+						/** Whether a new pull request will be reviewed: no blockers */
+						ready: boolean;
+						blockers: ({
+							/** github_not_linked, app_not_installed, app_check_unavailable, app_auth_failed, webhook_missing, auto_review_off, triggers_off, plan_required, plan_limit, provider_key_missing, credits_required, panel_not_ready, setup_incomplete (connected, but the panel and settings were not applied; call again), or the reason a panel apply was refused. github_not_linked on an already connected repository is a note and leaves ready alone */
+							code: string;
+							message: string;
+							nextAction: string;
+							/** api: an agent can clear it with this API; browser or github: a person does it there (keys and billing stay in the browser) */
+							fixIn: "api" | "browser" | "github";
+						})[];
+						/** The panel the repository reviews with; null while there is nothing to seed one from */
+						panelId: string | null;
+						/** The panel apply_panel set for the goal; null when it was skipped (see blockers) */
+						panel: {
+							changes: (string)[];
+							comparison?: {
+								currentUsdPerRound: number | null;
+								estimatedReductionUsdPerPr: number | null;
+								note: string;
+							};
+							goal: {
+								cost: "low" | "medium" | "high";
+								quality: "low" | "medium" | "high";
+							};
+							repo: string | null;
+							target: {
+								/** The panel apply would change; null when apply would create the repo's own panel */
+								panelId: string | null;
+								scope: "default" | "panel" | "repo";
+								note: string;
+							};
+							reviewers: ({
+								agentId?: string;
+								role: string;
+								name: string;
+								tier: "economy" | "balanced" | "frontier";
+								provider: string;
+								modelId: string;
+								/** The model's short name ("Haiku 5.5") */
+								model: string;
+								reasoningEffort: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+								source: "own_key" | "credits";
+								/** Expected seat cost per round; null when unpriced */
+								usdPerRound: number | null;
+								reason: string;
+							})[];
+							orchestrator: {
+								tier: "economy" | "balanced" | "frontier";
+								provider: string;
+								modelId: string;
+								/** The model's short name ("Haiku 5.5") */
+								model: string;
+								reasoningEffort: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+								source: "own_key" | "credits";
+								/** Expected seat cost per round; null when unpriced */
+								usdPerRound: number | null;
+								reason: string;
+							};
+							estimate: {
+								usdPerRound: number;
+								usdPerPr: number;
+								roundsPerPr: number;
+								basis: "repo_history" | "typical";
+								sampleRounds: number;
+								reviewerInputTokens: number;
+								reviewerOutputTokens: number;
+								orchestratorInputTokens: number;
+								orchestratorOutputTokens: number;
+								/** provider/model ids left out of the totals for want of a price */
+								unpriced: (string)[];
+								note: string;
+							};
+							budget: {
+								maxUsdPerPr: number | null;
+								fits: boolean | null;
+								changes: (string)[];
+							};
+							current: {
+								reviewers: ({
+									agentId?: string;
+									name: string;
+									provider: string;
+									modelId: string;
+									reasoningEffort?: string;
+								})[];
+								orchestrator: {
+									agentId?: string;
+									name: string;
+									provider: string;
+									modelId: string;
+									reasoningEffort?: string;
+								} | null;
+							};
+							/** The target panel already runs this setup: applying would change nothing */
+							unchanged: boolean;
+							nextAction: "apply" | "none";
+						} | null;
+						/** Pass to restore_panel to put the panel back as it was before this call */
+						undo: {
+							reviewerModels?: ({
+								name?: string;
+								agentId: string;
+								provider: string;
+								modelId: string;
+								reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+								/** The tier the seat followed; absent restores it pinned */
+								followTier?: "economy" | "balanced" | "frontier";
+							})[];
+							panelId: string;
+							reviewerIds: (string)[];
+							orchestrator: {
+								provider: string;
+								modelId: string;
+								reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+								followTier?: "economy" | "balanced" | "frontier";
+							} | null;
+							/** A per-PR limit, null for off, "default" for the default */
+							budgetUsd: number | null | "default";
+						} | null;
+						/** What to do next to set the repository up for coding agents; empty when done */
+						nextSteps: (string)[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/repos/summaries": {
 		/** Every repository of the caller with its health, connected first, then by name */
 		get: {
@@ -11541,7 +18152,7 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": ({
-						_id: string;
+						id: string;
 						githubOwner: string;
 						githubName: string;
 						githubFullName: string;
@@ -11581,6 +18192,10 @@ export interface paths {
 							};
 							panelId?: string;
 							gate?: "off" | "critical" | "warning_high" | "warning" | "all";
+							/** Absent means enforce */
+							gateMode?: "enforce" | "advisory" | "external";
+							/** Absent means pass */
+							noVerdict?: "pass" | "hold";
 							agentFiles?: boolean;
 							reviewSwitches?: Record<string, boolean>;
 							escalation?: {
@@ -11597,6 +18212,11 @@ export interface paths {
 								maxAttempts?: number;
 							};
 							autoApproveOnPass?: boolean;
+							/** Non-approving PR Steward mode (`HX-12`) */
+							steward?: boolean;
+							/** Pause automated wakes and re-queues while default branch checks fail (`HX-12`; defaults true) */
+							pauseOnRedMain?: boolean;
+							descriptionRulesBlock?: boolean;
 							convergence?: {
 								settleAfterGreen?: boolean;
 								orchestratorAdvisory?: boolean;
@@ -11608,6 +18228,17 @@ export interface paths {
 									by: string;
 									at: number;
 								}>;
+						};
+						defaultBranchHealth?: {
+							branch: string;
+							status: "unknown" | "green" | "red";
+							headSha?: string;
+							since?: number;
+							updatedAt: number;
+							failingNames?: (string)[];
+							fixTaskId?: string;
+							timeoutAlertedAt?: number;
+							resumedManuallyAt?: number;
 						};
 						/** GitHub's public id of the repository's hook */
 						webhookId?: string;
@@ -11809,6 +18440,14 @@ export interface paths {
 							unanswered: (string)[];
 							settling?: (string)[];
 							status?: string;
+							/** Who decides the merge: enforce (the CodePanel status), advisory (never blocks) or external (the repository's own gate) */
+							mode: "enforce" | "advisory" | "external";
+							/** hold: a commit whose review failed, was refused or lost a reviewer seat fails the gate instead of passing */
+							noVerdict: "pass" | "hold";
+							/** The verdict on the head, whatever the mode posts; what an external gate acts on. none: no commit is judged yet */
+							verdict?: "success" | "failure" | "pending" | "none";
+							/** Why the head has no verdict, when noVerdict is hold and it has none */
+							noVerdictReason?: string;
 						};
 						findings: ({
 							id: string;
@@ -11830,6 +18469,48 @@ export interface paths {
 							headSha: string | null;
 							reviewedSha?: string | null;
 							prHeadSha?: string | null;
+							/** Rounds, money and timing behind nextAction; times are ISO 8601 */
+							resources?: {
+								headSha: string | null;
+								reviewedSha: string | null;
+								headReviewed: boolean;
+								headPushedAt: string | null;
+								rounds: {
+									done: number;
+									limit: number | null;
+									left: number | null;
+									running: boolean;
+								};
+								nextRoundEstimate?: {
+									usd: number;
+									sample: number;
+								} | null;
+								lastRoundCostUsd: number | null;
+								budget: {
+									status: "unlimited" | "open" | "reached";
+									remainingUsd: number | null;
+									limitedBy: "repo" | "account" | null;
+								} | null;
+								queued: {
+									headSha: string | null;
+									since: string;
+									expectedStartAt: string | null;
+									behind: string | null;
+								} | null;
+								settlesBy: {
+									disputes: string | null;
+									fixes: string | null;
+								};
+								defaultBranch?: {
+									branch: string;
+									status: "unknown" | "green" | "red";
+									headSha: string | null;
+									since: string | null;
+									failingChecks: (string)[];
+									paused: boolean;
+									timedOut: boolean;
+								};
+							};
 							inProgress: boolean;
 							counts: {
 								open: number;
@@ -11849,7 +18530,7 @@ export interface paths {
 							})[];
 							disputes: (unknown)[];
 							nextAction?: {
-								action: "fix" | "wait" | "trigger" | "rate" | "done" | "stop" | "escalate" | "review_locally";
+								action: "fix" | "wait" | "trigger" | "rate" | "done" | "stop" | "escalate" | "review_locally" | "reconsider";
 								refs: (string)[];
 								reason: string;
 							};
@@ -11870,6 +18551,229 @@ export interface paths {
 							at: number | null;
 							nextAction: string | null;
 						};
+						/** Open alerts that stop reviews here, the refusal's cause first; each emailed to the owner once (GET /notifications) */
+						alerts?: ({
+							id: string;
+							/** key_failed, key_no_credits, platform_key_failed, ... */
+							kind: string;
+							category: "action_required" | "security" | "operations";
+							/** What it is about, such as a provider id */
+							subject: string;
+							summary: string;
+							since: number;
+							lastSeen: number;
+							occurrences: number;
+							emailStatus: "pending" | "sent" | "skipped" | "failed";
+							/** Why it was not emailed, or why the last send failed: a reason code */
+							emailNote: string | null;
+							emailedAt: number | null;
+							fixUrl: string;
+							nextAction: string;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/review-brief": {
+		/** The panel's review for the author's agent to run on its own model (?repo=owner/name&paths=a,b); free */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+					paths?: string;
+					skipped?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						repo: string;
+						gateLevel: "off" | "critical" | "warning_high" | "warning" | "all";
+						paths: {
+							/** Repository-relative paths the learnings were chosen for, normalized */
+							used: (string)[];
+							/** Paths left out past `max` */
+							dropped: number;
+							/** Paths refused: empty, too long, or climbing out with `..` */
+							refused: number;
+							/** Paths the client reported it could not send (a comma in the name, or past the query length) */
+							unsent: number;
+							max: number;
+						};
+						seats: ({
+							name: string;
+							/** The seat's full reviewer prompt; null when it has none of its own */
+							prompt: string | null;
+							/** Runs only on rounds that change a UI file */
+							uiOnly: boolean;
+						})[];
+						learnings: ({
+							ref: string;
+							scope: string;
+							text: string;
+						})[];
+						/** Learnings left out for length, lowest ranked first */
+						droppedLearnings: (string)[];
+						chars: number;
+						/** The brief, for a fresh-context subagent to run against the diff */
+						text: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/review-requests": {
+		/** A pull request's latest requests for a review, newest first */
+		get: {
+			parameters: {
+				query: {
+					repo: string;
+					pr: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						requests: ({
+							id: string;
+							/** owner/name */
+							repo: string;
+							pr: number;
+							source: "push" | "comment" | "api" | "mcp" | "follow_up" | "sweep";
+							kind: "review" | "rounds" | "ask" | "dispute";
+							/** The head when it was asked; the round reads the real head when it starts */
+							headSha: string | null;
+							/** received, queued and running are open; the rest are final */
+							state: "received" | "queued" | "running" | "completed" | "carried_over" | "refused" | "failed" | "superseded" | "dropped";
+							terminal: boolean;
+							/** The reason code of a final state */
+							code: string | null;
+							/** The final state in a sentence */
+							message: string | null;
+							/** What to do next, in a sentence; null when nothing */
+							nextAction: string | null;
+							/** The review's nextAction.action once there is a review to act on */
+							nextActionCode: "fix" | "wait" | "trigger" | "rate" | "done" | "stop" | "escalate" | "review_locally" | "reconsider";
+							/** It ended with a review to read (GET /api/v1/review) */
+							hasReview: boolean;
+							createdAt: number;
+							updatedAt: number;
+							/** An open request is answered by then if nothing moves it */
+							deadlineAt: number | null;
+							/** When the answer was said where it was asked */
+							answeredAt: number | null;
+							/** Why its codepanel.review repository_dispatch was not sent */
+							dispatchSkip: "no_contents_write" | "app_not_installed" | "refused" | "expired" | null;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/review-requests/{id}": {
+		/** One request for a review: its state, reason, next action and times */
+		get: {
+			parameters: {
+				query?: never;
+				path: {
+					id: string;
+				};
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						id: string;
+						/** owner/name */
+						repo: string;
+						pr: number;
+						source: "push" | "comment" | "api" | "mcp" | "follow_up" | "sweep";
+						kind: "review" | "rounds" | "ask" | "dispute";
+						/** The head when it was asked; the round reads the real head when it starts */
+						headSha: string | null;
+						/** received, queued and running are open; the rest are final */
+						state: "received" | "queued" | "running" | "completed" | "carried_over" | "refused" | "failed" | "superseded" | "dropped";
+						terminal: boolean;
+						/** The reason code of a final state */
+						code: string | null;
+						/** The final state in a sentence */
+						message: string | null;
+						/** What to do next, in a sentence; null when nothing */
+						nextAction: string | null;
+						/** The review's nextAction.action once there is a review to act on */
+						nextActionCode: "fix" | "wait" | "trigger" | "rate" | "done" | "stop" | "escalate" | "review_locally" | "reconsider";
+						/** It ended with a review to read (GET /api/v1/review) */
+						hasReview: boolean;
+						createdAt: number;
+						updatedAt: number;
+						/** An open request is answered by then if nothing moves it */
+						deadlineAt: number | null;
+						/** When the answer was said where it was asked */
+						answeredAt: number | null;
+						/** Why its codepanel.review repository_dispatch was not sent */
+						dispatchSkip: "no_contents_write" | "app_not_installed" | "refused" | "expired" | null;
 					} };
 				};
 				default: {
@@ -11989,10 +18893,15 @@ export interface paths {
 		};
 	};
 	"/api/v1/reviews/feed": {
-		/** The caller's last 100 review rounds, newest first, with reviewers, open findings and why a failed one failed */
+		/** Up to 100 of the caller's review rounds per page, newest first, with reviewers, open findings and why a failed one failed */
 		get: {
 			parameters: {
-				query?: never;
+				query?: {
+					repo?: string;
+					search?: string;
+					view?: "rounds" | "latest" | "open";
+					cursor?: string;
+				};
 				path?: never;
 			};
 			requestBody?: never;
@@ -12000,7 +18909,13 @@ export interface paths {
 				200: {
 					content: { "application/json": ({
 						sessionId: string;
-						status: string;
+						/** On the last row only when older matches exist. Pass as cursor with the same filters. */
+						nextCursor?: string;
+						/** GitHub review comment for the latest completed round on the current head, when posting succeeded */
+						postedCommentId?: number;
+						/** The round recorded a posting failure */
+						publishFailed?: boolean;
+						status: "initializing" | "reviewing" | "synthesizing" | "ready" | "chatting" | "archived" | "failed";
 						createdAt: number;
 						repoFullName: string | null;
 						prNumber: number | null;
@@ -12023,16 +18938,28 @@ export interface paths {
 							provider: string | null;
 						} | null;
 						/** Why the round was refused, when the failure has a stable code */
-						errorCode: string | null;
+						errorCode: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit" | null;
 						/** When a failed round stopped needing anyone; null while it waits */
 						failureResolvedAt: number | null;
 						/** Each reviewer's progress, so a running row can show the voices at work */
 						agentStatuses: ({
 							agentId: string;
-							status: string;
+							status: "pending" | "thinking" | "typing" | "complete" | "error" | "skipped";
 							progress?: number;
 							issuesFound?: number;
 						})[];
+						/** The pull request as it is now, the same on every round of it; null for a round with no pull request */
+						pr: {
+							/** The GitHub login that opened it */
+							author: string;
+							state: "open" | "merged" | "closed";
+							/** The `CodePanel` status on its head commit; null before one was decided */
+							gate: "pending" | "success" | "failure" | null;
+							/** Findings wait on a person: the repository's escalation contacts */
+							escalated: boolean;
+							/** Disputes the orchestrator has not decided yet */
+							disputesPending: number;
+						} | null;
 					})[] };
 				};
 				default: {
@@ -12183,6 +19110,8 @@ export interface paths {
 						running: boolean;
 						/** The head pushes skipped at the old limit will be reviewed */
 						reviewQueued: boolean;
+						/** The queued review's request (GET /api/v1/review-requests/{id}); null when none was queued */
+						requestId: string | null;
 						nextAction: string;
 					} };
 				};
@@ -12237,12 +19166,39 @@ export interface paths {
 							sha: string;
 							reason: string;
 							nextAction: string;
+							unanswered?: (string)[];
 						} | null;
 						disputes: {
 							pending: number;
 							countsAt: number | null;
 							retryAt: number | null;
 						};
+						/** Open alerts that stop reviews here, the refusal's cause first; each emailed to the owner once (GET /notifications) */
+						alerts: ({
+							id: string;
+							/** key_failed, key_no_credits, platform_key_failed, ... */
+							kind: string;
+							category: "action_required" | "security" | "operations";
+							/** What it is about, such as a provider id */
+							subject: string;
+							summary: string;
+							since: number;
+							lastSeen: number;
+							occurrences: number;
+							emailStatus: "pending" | "sent" | "skipped" | "failed";
+							/** Why it was not emailed, or why the last send failed: a reason code */
+							emailNote: string | null;
+							emailedAt: number | null;
+							fixUrl: string;
+							nextAction: string;
+						})[];
+						/** A review received and not yet started, with when it should start */
+						queued: {
+							headSha: string | null;
+							since: string;
+							expectedStartAt: string | null;
+							behind: string | null;
+						} | null;
 					} };
 				};
 				default: {
@@ -12295,6 +19251,8 @@ export interface paths {
 						/** The head CodePanel last saw; the round reads the real head when it starts */
 						knownHeadSha: string | null;
 						lastReviewedSha: string | null;
+						/** This trigger's request: GET /api/v1/review-requests/{id} says how it ended */
+						requestId: string;
 					} };
 				};
 				default: {
@@ -12360,6 +19318,492 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/rounds": {
+		/** Recent review rounds, newest first, with status and any failure reason */
+		get: {
+			parameters: {
+				query?: {
+					repo?: string;
+					status?: "active" | "completed" | "all";
+					limit?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": ({
+						id: string;
+						status: string;
+						repo: string | null;
+						prNumber: number | null;
+						prTitle: string | null;
+						activity: string | null;
+						error: string | null;
+						errorCode: string | null;
+						nextAction: string | null;
+						publishError: string | null;
+						createdAt: number;
+						completedAt: number | null;
+					})[] };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/rounds/archive": {
+		/** Archive a finished review session (id), which closes its chat; its creator only, and not while a round runs */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ok: true;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/rounds/chat": {
+		/** A review session's follow-up conversation: the session, where it belongs, and its newest 200 messages oldest first */
+		get: {
+			parameters: {
+				query: {
+					id: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						session: {
+							id: string;
+							status: "initializing" | "reviewing" | "synthesizing" | "ready" | "chatting" | "archived" | "failed";
+							currentActivity?: {
+								type: "fetching_pr" | "model_review" | "synthesis" | "chat_response";
+								agentId?: string;
+								progress?: number;
+								message?: string;
+							};
+							createdAt: number;
+							completedAt?: number;
+							repo: {
+								id: string;
+								githubFullName: string;
+								githubOwner: string;
+								githubName: string;
+							} | null;
+							pr: {
+								id: string;
+								prNumber: number;
+								title: string;
+								author: string;
+								description: string;
+							} | null;
+						};
+						messages: ({
+							id: string;
+							sessionId: string;
+							/** user_message or ai_response for the conversation; the rest are the round's own records */
+							type: "status" | "agent_review" | "synthesis" | "user_message" | "ai_response" | "error";
+							content: string;
+							state: "streaming" | "complete" | "failed";
+							model?: string;
+							senderId?: string;
+							inputTokens?: number;
+							outputTokens?: number;
+							costUsd?: number;
+							durationMs?: number;
+							createdAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/rounds/get": {
+		/** One review round: its status, why it failed or was not posted, and each reviewer's status */
+		get: {
+			parameters: {
+				query: {
+					id: string;
+					outputs?: "true" | "false";
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						id: string;
+						status: string;
+						repo: string | null;
+						prNumber: number | null;
+						prTitle: string | null;
+						activity: string | null;
+						error: string | null;
+						errorCode: string | null;
+						nextAction: string | null;
+						publishError: string | null;
+						createdAt: number;
+						completedAt: number | null;
+						/** Each reviewer in panel order: pending, typing, complete, error or skipped */
+						agents: ({
+							name: string;
+							status: string;
+							error: string | null;
+						})[];
+						/** With outputs=true: each answering reviewer's raw answer, so a finding (its reviewers field) traces back to what each seat wrote */
+						outputs?: ({
+							agentName: string;
+							model: string;
+							summary: string;
+							issues: ({
+								severity: string;
+								confidence?: string | null;
+								file: string;
+								line?: number | null;
+								message: string;
+								suggestion?: string | null;
+								failureScenario?: string | null;
+								verify?: string | null;
+							})[];
+							truncated?: true;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/rounds/page": {
+		/** Everything the review page shows for one round: panel, live statuses, reviews, synthesis, findings, verdict and ratings */
+		get: {
+			parameters: {
+				query: {
+					id: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						session: {
+							id: string;
+							status: "initializing" | "reviewing" | "synthesizing" | "ready" | "chatting" | "archived" | "failed";
+							agentStatuses: ({
+								agentId: string;
+								status: "pending" | "thinking" | "typing" | "complete" | "error" | "skipped";
+								progress?: number;
+								issuesFound?: number;
+								error?: string;
+							})[];
+							repo: {
+								id: string;
+								githubFullName: string;
+							} | null;
+							pr: {
+								id: string;
+								prNumber: number;
+								title: string;
+								author: string;
+							} | null;
+							agents: ({
+								id: string;
+								name: string;
+								provider: string;
+								modelId: string;
+							})[];
+							manager: {
+								id: string;
+								name: string;
+								provider: string;
+								modelId: string;
+							} | null;
+						};
+						agentReviews: ({
+							id: string;
+							agentId: string;
+							inputTokens: number;
+							outputTokens: number;
+							costUsd?: number;
+							durationMs: number;
+							summary?: string;
+							issueCount?: number;
+						})[];
+						synthesis: {
+							markdown: string;
+							inputTokens: number;
+							outputTokens: number;
+							costUsd?: number;
+						} | null;
+						findings: {
+							headSha: string | null;
+							canDismiss: boolean;
+							findings: ({
+								lineSha?: string;
+								excerpt?: {
+									firstLine: number;
+									lines: (string)[];
+								};
+								peerCheck?: {
+									keep: number;
+									reject: number;
+									forReason?: string;
+									againstReason?: string;
+								};
+								id: string;
+								ref: string | null;
+								severity: "critical" | "warning" | "suggestion";
+								status: "new" | "persisting" | "resolved";
+								file: string;
+								line?: number;
+								message: string;
+								suggestion?: string;
+								agentNames: (string)[];
+								dismissed: boolean;
+								dismissReason?: "false_positive" | "wrong_location" | "not_worth_fixing" | "duplicate" | "deferred" | "other";
+								answered?: boolean;
+								needsAnswer?: boolean;
+								confidence?: "high" | "medium" | "low";
+								disputePending?: boolean;
+								disputeOutcome?: "withdrawn" | "upheld" | "revised";
+								disputeReason?: string;
+								preExisting?: string;
+								descriptionRule?: {
+									path: string;
+									quote: string;
+								};
+								proofGraded?: string;
+								failureScenario?: string;
+								resolvedHow?: "touched" | "moved" | "file_removed" | "file_left" | "untouched" | "unclassified" | "description_edited";
+								dismissedVia?: "github" | "dashboard" | "api";
+								/** Set on a fixed finding a later round reported again and kept closed; reopen it with POST /api/v1/findings/reopen */
+								keptClosed?: {
+									fixedInRound: number;
+									reportedInRound: number;
+								};
+							})[];
+						};
+						verdict: {
+							state: "reviewing" | "superseded" | "failed" | "unfiltered" | "blocked" | "disputed" | "needs_review" | "clear" | "closed" | "no_pr";
+							refs: (string)[];
+							nextAction: {
+								action: "fix" | "wait" | "trigger" | "rate" | "done" | "stop" | "escalate" | "review_locally" | "reconsider";
+								refs: (string)[];
+								reason: string;
+							} | null;
+							sessionStatus: "initializing" | "reviewing" | "synthesizing" | "ready" | "chatting" | "archived" | "failed";
+							reviewers: {
+								finished: number;
+								total: number;
+							};
+							latestSessionId: string | null;
+							failure: {
+								message: string;
+								code?: "credits_required" | "credits_exhausted" | "provider_key_missing" | "provider_key_invalid" | "plan_required" | "plan_limit";
+								nextStep?: string;
+								provider: string | null;
+							} | null;
+							publishError: string | null;
+							consolidationFallback: string | null;
+							open: {
+								critical: number;
+								warning: number;
+								suggestion: number;
+							};
+							/** Automatic rounds left under the pull request's limit */
+							roundsLeft: {
+								left: number;
+								limit: number;
+							} | null;
+							/** A commit received whose round has not started */
+							queuedSha: string | null;
+							gateLevel: "off" | "critical" | "warning_high" | "warning" | "all";
+							headSha: string | null;
+							round: number | null;
+							nextRoundEstimate?: {
+								usd: number;
+								sample: number;
+							} | null;
+							cost: {
+								usd: number;
+								complete: boolean;
+							} | null;
+							prState: "open" | "merged" | "closed" | null;
+						};
+						/** Every rating on the pull request, for the repository's owner; null for anyone else */
+						ratings: ({
+							findingId: string | null;
+							rating: "up" | "down";
+							reason: "fixed" | "useful" | "false_positive" | "wrong_location" | "not_worth_fixing" | "duplicate" | "deferred" | "unclear" | "other" | null;
+							note: string | null;
+							source: "dashboard" | "api" | "github";
+							isAgent: boolean;
+							who: string;
+							mine: boolean;
+							updatedAt: number;
+						})[] | null;
+						policy?: {
+							prNumber: number;
+							headSha: string;
+							matchedRuleIds: (string)[];
+							effectiveGate: "off" | "critical" | "warning_high" | "warning" | "all";
+							codepanelAction: "approves" | "comments";
+							humansRequired: number;
+							humansSatisfied: number;
+							missingHumans: number;
+							missingOwners: (string)[];
+							/** Human logins approving this head when evaluated live; omitted ([]) on stored cached summaries. */
+							approvers: (string)[];
+							signals: ({
+								name: string;
+								kind: "check" | "review";
+								appId?: number;
+								login?: string;
+								required: boolean;
+								passed: boolean;
+								reason: string;
+							})[];
+							missingSignals: (string)[];
+							classifiers: {
+								risk: "low" | "medium" | "high";
+								architecture: boolean;
+								decision: boolean;
+								breakGlass: boolean;
+								reasons: (string)[];
+							};
+							carryover: {
+								deterministicCarryover: boolean;
+								carryoverRecommended: boolean;
+								reason: string;
+							};
+							breakGlassActive: boolean;
+							invalidPolicyErrors: ({
+								code: "invalid_policy";
+								file: string;
+								ruleId?: string;
+								message: string;
+								fallbackApplied?: string;
+							})[];
+							observedShadow: ({
+								ruleId: string;
+								purpose: string;
+								wouldGate: "off" | "critical" | "warning_high" | "warning" | "all";
+								wouldHumans: number;
+								wouldCodepanel: "approves" | "comments";
+								differsFromEnforced: boolean;
+							})[];
+							passed: boolean;
+							summary: string;
+							evaluatedAt: number;
+						} | null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/rules": {
 		/** The caller's custom rules for `?repo=owner/name`, or the account-wide ones without it */
 		get: {
@@ -12373,7 +19817,7 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": ({
-						_id: string;
+						id: string;
 						/** Absent for an account-wide rule */
 						repoId?: string;
 						name: string;
@@ -12421,7 +19865,7 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						_id: string;
+						id: string;
 					} };
 				};
 				default: {
@@ -12542,8 +19986,8 @@ export interface paths {
 							name: string;
 							/** The key's last four characters */
 							keyHint: string;
-							/** ISO 8601 time */
-							setAt: string;
+							/** Epoch milliseconds */
+							setAt: number;
 						})[];
 					} };
 				};
@@ -12569,8 +20013,82 @@ export interface paths {
 			};
 		};
 	};
-	"/api/v1/sessions/archive": {
-		/** Archive a finished review session (id), which closes its chat; its creator only, and not while a round runs */
+	"/api/v1/sessions": {
+		/** The caller's sessions, newest first, each with its status and sidebar group, a page at a time by cursor */
+		get: {
+			parameters: {
+				query?: {
+					repo?: string;
+					search?: string;
+					place?: "this_mac" | "cloud";
+					view?: "chats";
+					group?: "needs_you" | "open_pr" | "no_pr" | "done";
+					cursor?: string;
+					limit?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						sessions: ({
+							id: string;
+							title: string;
+							/** owner/name */
+							repo: string;
+							origin: "app" | "api" | "mcp" | "cli" | "automation" | "github";
+							/** Where its agent works; null for a session that started on GitHub */
+							place: "this_mac" | "cloud" | null;
+							/** The GitHub login that opened the pull request, for a session that started on GitHub */
+							author: string | null;
+							status: "working" | "needs_you" | "in_review" | "ready" | "merged" | "closed" | "finished" | "failed" | "stopped";
+							/** The sidebar group: needs_you, open_pr, no_pr or done */
+							group: "needs_you" | "open_pr" | "no_pr" | "done";
+							/** Why it has this status, in a few words */
+							reason: string;
+							/** What to do next */
+							nextAction: string;
+							/** The agent task behind it (GET /api/v1/tasks/get); null for a session that started on GitHub */
+							taskId: string | null;
+							pullRequest: {
+								number: number;
+								url: string;
+							} | null;
+							createdAt: number;
+							run?: {
+								status: string;
+								startedAt: number;
+								usd: number;
+							};
+							/** The latest change to the session, its task or its pull request */
+							activityAt: number;
+						})[];
+						nextCursor: string | null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Start a session: repo and prompt, with place this_mac or cloud (the repository's default when left out) and an optional title, agent (codingAgentId) or model; needs tasks:write */
 		post: {
 			parameters: {
 				query?: never;
@@ -12582,84 +20100,38 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
-						ok: true;
-					} };
-				};
-				default: {
-					content: { "application/json": {
-						/** What went wrong, safe to show the caller */
-						error: string;
-						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
-						/** The scope the token lacks, for missing_scope */
-						scope?: string;
-						/** Seconds to wait, for rate_limited */
-						retryAfter?: number;
-						/** The call that would succeed instead */
-						nextAction?: string;
-						/** A refusal's stable reason, such as credits_required or provider_key_missing */
-						reason?: string;
-						/** Set when a multi-field update was refused whole: nothing changed */
-						applied?: false;
-						/** The fields a refused update named, none of which changed */
-						fields?: (string)[];
-					} };
-				};
-			};
-		};
-	};
-	"/api/v1/sessions/chat": {
-		/** A review session's follow-up conversation: the session, where it belongs, and its newest 200 messages oldest first */
-		get: {
-			parameters: {
-				query: {
-					id: string;
-				};
-				path?: never;
-			};
-			requestBody?: never;
-			responses: {
-				200: {
-					content: { "application/json": {
 						session: {
-							_id: string;
-							status: string;
-							currentActivity?: {
-								type: string;
-								agentId?: string;
-								progress?: number;
-								message?: string;
+							id: string;
+							title: string;
+							/** owner/name */
+							repo: string;
+							origin: "app" | "api" | "mcp" | "cli" | "automation" | "github";
+							/** Where its agent works; null for a session that started on GitHub */
+							place: "this_mac" | "cloud" | null;
+							/** The GitHub login that opened the pull request, for a session that started on GitHub */
+							author: string | null;
+							status: "working" | "needs_you" | "in_review" | "ready" | "merged" | "closed" | "finished" | "failed" | "stopped";
+							/** The sidebar group: needs_you, open_pr, no_pr or done */
+							group: "needs_you" | "open_pr" | "no_pr" | "done";
+							/** Why it has this status, in a few words */
+							reason: string;
+							/** What to do next */
+							nextAction: string;
+							/** The agent task behind it (GET /api/v1/tasks/get); null for a session that started on GitHub */
+							taskId: string | null;
+							pullRequest: {
+								number: number;
+								url: string;
+							} | null;
+							createdAt: number;
+							run?: {
+								status: string;
+								startedAt: number;
+								usd: number;
 							};
-							createdAt: number;
-							completedAt?: number;
-							repo: {
-								_id: string;
-								githubFullName: string;
-								githubOwner: string;
-								githubName: string;
-							} | null;
-							pr: {
-								_id: string;
-								prNumber: number;
-								title: string;
-								author: string;
-								description: string;
-							} | null;
+							/** The latest change to the session, its task or its pull request */
+							activityAt: number;
 						};
-						messages: ({
-							_id: string;
-							sessionId: string;
-							/** user_message or ai_response for the conversation; the rest are the round's own records */
-							type: string;
-							content: string;
-							state: "streaming" | "complete" | "failed";
-							model?: string;
-							senderId?: string;
-							inputTokens?: number;
-							outputTokens?: number;
-							costUsd?: number;
-							durationMs?: number;
-							createdAt: number;
-						})[];
 					} };
 				};
 				default: {
@@ -12685,34 +20157,50 @@ export interface paths {
 		};
 	};
 	"/api/v1/sessions/get": {
-		/** One review round: its status, why it failed or was not posted, and each reviewer's status */
+		/** One session with its status */
 		get: {
 			parameters: {
-				query?: never;
+				query: {
+					sessionId: string;
+				};
 				path?: never;
 			};
 			requestBody?: never;
 			responses: {
 				200: {
 					content: { "application/json": {
-						id: string;
-						status: string;
-						repo: string | null;
-						prNumber: number | null;
-						prTitle: string | null;
-						activity: string | null;
-						error: string | null;
-						errorCode: string | null;
-						nextAction: string | null;
-						publishError: string | null;
-						createdAt: number;
-						completedAt: number | null;
-						/** Each reviewer in panel order: pending, typing, complete, error or skipped */
-						agents: ({
-							name: string;
-							status: string;
-							error: string | null;
-						})[];
+						session: {
+							id: string;
+							title: string;
+							/** owner/name */
+							repo: string;
+							origin: "app" | "api" | "mcp" | "cli" | "automation" | "github";
+							/** Where its agent works; null for a session that started on GitHub */
+							place: "this_mac" | "cloud" | null;
+							/** The GitHub login that opened the pull request, for a session that started on GitHub */
+							author: string | null;
+							status: "working" | "needs_you" | "in_review" | "ready" | "merged" | "closed" | "finished" | "failed" | "stopped";
+							/** The sidebar group: needs_you, open_pr, no_pr or done */
+							group: "needs_you" | "open_pr" | "no_pr" | "done";
+							/** Why it has this status, in a few words */
+							reason: string;
+							/** What to do next */
+							nextAction: string;
+							/** The agent task behind it (GET /api/v1/tasks/get); null for a session that started on GitHub */
+							taskId: string | null;
+							pullRequest: {
+								number: number;
+								url: string;
+							} | null;
+							createdAt: number;
+							run?: {
+								status: string;
+								startedAt: number;
+								usd: number;
+							};
+							/** The latest change to the session, its task or its pull request */
+							activityAt: number;
+						};
 					} };
 				};
 				default: {
@@ -12737,144 +20225,121 @@ export interface paths {
 			};
 		};
 	};
-	"/api/v1/sessions/page": {
-		/** Everything the review page shows for one round: panel, live statuses, reviews, synthesis, findings, verdict and ratings */
-		get: {
+	"/api/v1/sessions/message": {
+		/** Send the session's agent a message (sessionId, text): a live run on this Mac takes it now, a queued one in its prompt, an ended one is started again with it; needs tasks:write */
+		post: {
 			parameters: {
-				query: {
-					id: string;
-				};
+				query?: never;
 				path?: never;
 			};
-			requestBody?: never;
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
 			responses: {
 				200: {
 					content: { "application/json": {
 						session: {
-							_id: string;
-							status: string;
-							agentStatuses: ({
-								agentId: string;
+							id: string;
+							title: string;
+							/** owner/name */
+							repo: string;
+							origin: "app" | "api" | "mcp" | "cli" | "automation" | "github";
+							/** Where its agent works; null for a session that started on GitHub */
+							place: "this_mac" | "cloud" | null;
+							/** The GitHub login that opened the pull request, for a session that started on GitHub */
+							author: string | null;
+							status: "working" | "needs_you" | "in_review" | "ready" | "merged" | "closed" | "finished" | "failed" | "stopped";
+							/** The sidebar group: needs_you, open_pr, no_pr or done */
+							group: "needs_you" | "open_pr" | "no_pr" | "done";
+							/** Why it has this status, in a few words */
+							reason: string;
+							/** What to do next */
+							nextAction: string;
+							/** The agent task behind it (GET /api/v1/tasks/get); null for a session that started on GitHub */
+							taskId: string | null;
+							pullRequest: {
+								number: number;
+								url: string;
+							} | null;
+							createdAt: number;
+							run?: {
 								status: string;
-								progress?: number;
-								issuesFound?: number;
-								error?: string;
-							})[];
-							repo: {
-								_id: string;
-								githubFullName: string;
-							} | null;
-							pr: {
-								_id: string;
-								prNumber: number;
-								title: string;
-								author: string;
-							} | null;
-							agents: ({
-								_id: string;
-								name: string;
-								provider: string;
-								modelId: string;
-							})[];
-							manager: {
-								_id: string;
-								name: string;
-								provider: string;
-								modelId: string;
-							} | null;
-						};
-						agentReviews: ({
-							_id: string;
-							agentId: string;
-							inputTokens: number;
-							outputTokens: number;
-							costUsd?: number;
-							durationMs: number;
-							summary?: string;
-							issueCount?: number;
-						})[];
-						synthesis: {
-							markdown: string;
-							inputTokens: number;
-							outputTokens: number;
-							costUsd?: number;
-						} | null;
-						findings: {
-							headSha: string | null;
-							canDismiss: boolean;
-							findings: ({
-								_id: string;
-								ref: string | null;
-								severity: string;
-								status: string;
-								file: string;
-								line?: number;
-								message: string;
-								suggestion?: string;
-								agentNames: (string)[];
-								dismissed: boolean;
-								dismissReason?: string;
-								answered?: boolean;
-								needsAnswer?: boolean;
-								confidence?: string;
-								disputePending?: boolean;
-								disputeOutcome?: string;
-								disputeReason?: string;
-								preExisting?: string;
-								proofGraded?: string;
-								failureScenario?: string;
-								resolvedHow?: string;
-								dismissedVia?: string;
-							})[];
-						};
-						verdict: {
-							state: string;
-							refs: (string)[];
-							nextAction: {
-								action: string;
-								refs: (string)[];
-								reason: string;
-							} | null;
-							sessionStatus: string;
-							reviewers: {
-								finished: number;
-								total: number;
-							};
-							latestSessionId: string | null;
-							failure: {
-								message: string;
-								code?: string;
-								nextStep?: string;
-								provider: string | null;
-							} | null;
-							publishError: string | null;
-							consolidationFallback: string | null;
-							open: {
-								critical: number;
-								warning: number;
-								suggestion: number;
-							};
-							gateLevel: string;
-							headSha: string | null;
-							round: number | null;
-							cost: {
+								startedAt: number;
 								usd: number;
-								complete: boolean;
-							} | null;
-							prState: string | null;
+							};
+							/** The latest change to the session, its task or its pull request */
+							activityAt: number;
 						};
-						/** Every rating on the pull request, for the repository's owner; null for anyone else */
-						ratings: ({
-							findingId: string | null;
-							rating: string;
-							reason: string | null;
-							note: string | null;
-							source: string;
-							isAgent: boolean;
-							who: string;
-							mine: boolean;
-							updatedAt: number;
-						})[] | null;
+						delivered: "steered" | "in_prompt" | "requeued";
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/sessions/stop": {
+		/** Stop the session's agent (sessionId); needs tasks:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						session: {
+							id: string;
+							title: string;
+							/** owner/name */
+							repo: string;
+							origin: "app" | "api" | "mcp" | "cli" | "automation" | "github";
+							/** Where its agent works; null for a session that started on GitHub */
+							place: "this_mac" | "cloud" | null;
+							/** The GitHub login that opened the pull request, for a session that started on GitHub */
+							author: string | null;
+							status: "working" | "needs_you" | "in_review" | "ready" | "merged" | "closed" | "finished" | "failed" | "stopped";
+							/** The sidebar group: needs_you, open_pr, no_pr or done */
+							group: "needs_you" | "open_pr" | "no_pr" | "done";
+							/** Why it has this status, in a few words */
+							reason: string;
+							/** What to do next */
+							nextAction: string;
+							/** The agent task behind it (GET /api/v1/tasks/get); null for a session that started on GitHub */
+							taskId: string | null;
+							pullRequest: {
+								number: number;
+								url: string;
+							} | null;
+							createdAt: number;
+							run?: {
+								status: string;
+								startedAt: number;
+								usd: number;
+							};
+							/** The latest change to the session, its task or its pull request */
+							activityAt: number;
+						};
 					} };
 				};
 				default: {
@@ -13070,7 +20535,7 @@ export interface paths {
 						refusals: number;
 						recent: ({
 							sessionId: string;
-							status: string;
+							status: "initializing" | "reviewing" | "synthesizing" | "ready" | "chatting" | "archived" | "failed";
 							createdAt: number;
 							repoFullName: string | null;
 							prNumber: number | null;
@@ -13166,7 +20631,7 @@ export interface paths {
 						complete: boolean;
 						groupLimitReached: boolean;
 						byModel: ({
-							role: string;
+							role: "reviewer" | "orchestrator" | "chat" | "agent";
 							provider: string;
 							modelId: string;
 							usd: number;
@@ -13468,6 +20933,12 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
+						agentModels?: {
+							capUsd: number;
+							spentUsd: number;
+							heldUsd: number;
+							remainingUsd: number;
+						};
 						repo: string;
 						monthToDateUsd: number;
 						/** The part on own keys: what the monthly limits count */
@@ -13577,6 +21048,223 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/support/tickets": {
+		/** Your support tickets, latest activity first, with each one's next step */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						tickets: ({
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Ask CodePanel's team something (message, optional subject); answered within 24 hours, in the thread and by email */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					message: string;
+					subject?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ticket: {
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/support/tickets/{id}": {
+		/** One ticket and its thread: the team's replies and your own messages */
+		get: {
+			parameters: {
+				query?: never;
+				path: {
+					id: string;
+				};
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						ticket: {
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+						};
+						messages: ({
+							id: string;
+							author: "user" | "agent" | "operator" | "system";
+							body: string;
+							createdAt: number;
+							mine: boolean;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/support/tickets/{id}/messages": {
+		/** Answer on a ticket (message); a resolved one reopens, a closed one refuses */
+		post: {
+			parameters: {
+				query?: never;
+				path: {
+					id: string;
+				};
+			};
+			requestBody: {
+				content: { "application/json": {
+					message: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ticket: {
+							id: string;
+							subject: string;
+							status: "new" | "open" | "waiting_on_user" | "resolved" | "closed";
+							source: "form" | "agent" | "api";
+							topic: string;
+							priority: "low" | "normal" | "urgent";
+							createdAt: number;
+							lastMessageAt: number;
+							firstResponseAt: number | null;
+							resolvedAt: number | null;
+							nextAction: string;
+						};
+						messages: ({
+							id: string;
+							author: "user" | "agent" | "operator" | "system";
+							body: string;
+							createdAt: number;
+							mine: boolean;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/tasks": {
 		/** The caller's tasks, newest first (oldestFirst=true for queue order), a page at a time by cursor */
 		get: {
@@ -13599,8 +21287,38 @@ export interface paths {
 							/** owner/name; null once the repository was removed */
 							repo: string | null;
 							title: string;
-							status: string;
+							status: "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
+							agent: {
+								id: string;
+								name: string;
+								provider: string;
+								modelId: string;
+							} | null;
+							teamId: string | null;
+							runCount: number;
+							usd: number;
+							activeMs: number;
 							createdAt: number;
+							updatedAt: number;
+							startedAt: number | null;
+							endedAt: number | null;
+							/** manual, api, mcp or cli, or `rule:<id>` for a task a rule started */
+							origin: string | null;
+							originClient: string | null;
+							host: "local" | "cloud";
+							prNumber: number | null;
+							ticket: string | null;
+							/** The rule event that started it; null for any other task */
+							trigger: {
+								ruleId: string;
+								ruleName: string | null;
+								trigger: string;
+								why: string;
+								url: string | null;
+								eventKey: string;
+								pr: number | null;
+								receivedAt: number;
+							} | null;
 							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
 							routedModel?: string;
 							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
@@ -13617,6 +21335,48 @@ export interface paths {
 								sha: string | null;
 								at: number | null;
 								nextAction: string | null;
+							};
+							/** A handed-off task's starting branch */
+							baseBranch?: string;
+							handoff?: {
+								from: string;
+								session?: string;
+								prNumber?: number;
+								escalate?: boolean;
+								escalation?: {
+									from: string;
+									to: string;
+									afterRunId: string;
+									at: string;
+									[key: string]: unknown;
+								};
+								[key: string]: unknown;
+							};
+							/** Linked collaborative design artifact id, if any */
+							artifactId?: string;
+							/** Design artifact version at ticket creation */
+							artifactVersion?: number | null;
+							/** Domain lane this ticket operates in */
+							lane?: string;
+							/** Bounded repo-relative write-scope paths */
+							writeScope?: (string)[];
+							/** Deterministic command proving acceptance criteria */
+							acceptanceCommand?: string;
+							/** Per-ticket diff-line blast-radius cap */
+							maxDiffLines?: number;
+							/** Explicit opt-in permitting net-new workflows, scripts, or rule docs */
+							allowSurfaceGrowth?: boolean;
+							/** The machine the task asked for; absent takes its environment's default (GET /api/v1/machines) */
+							machine?: {
+								/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+								size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+								/** Needs a GPU; only paired devices have one, so the task runs on host local */
+								gpu?: {
+									/** At least this much video memory; any GPU when absent */
+									minVramGb?: number;
+								};
+								/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+								provider?: "cloudflare" | "fly" | "device";
 							};
 							[key: string]: unknown;
 						})[];
@@ -13644,7 +21404,7 @@ export interface paths {
 				};
 			};
 		};
-		/** Queue a task for an agent, a team, or with neither a model routing picks (routedModel, routeReason), on a connected repository; land (default on for host cloud) lands its pull request once the gate passes; needs tasks:write */
+		/** Queue a task for an agent, a team, or with neither a model routing picks (routedModel, routeReason), on a connected repository; accepts optional ticket contract fields (artifactId, lane, writeScope, acceptanceCommand, maxDiffLines, allowSurfaceGrowth) checked against active scope leases and hotspots; land (default on for host cloud) lands its pull request once the gate passes; machine ({ size, gpu, provider }, GET /api/v1/machines) picks its machine over the environment's default, refused with plan_required, machine_unavailable or no_device and a nextAction; needs tasks:write */
 		post: {
 			parameters: {
 				query?: never;
@@ -13661,8 +21421,38 @@ export interface paths {
 							/** owner/name; null once the repository was removed */
 							repo: string | null;
 							title: string;
-							status: string;
+							status: "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
+							agent: {
+								id: string;
+								name: string;
+								provider: string;
+								modelId: string;
+							} | null;
+							teamId: string | null;
+							runCount: number;
+							usd: number;
+							activeMs: number;
 							createdAt: number;
+							updatedAt: number;
+							startedAt: number | null;
+							endedAt: number | null;
+							/** manual, api, mcp or cli, or `rule:<id>` for a task a rule started */
+							origin: string | null;
+							originClient: string | null;
+							host: "local" | "cloud";
+							prNumber: number | null;
+							ticket: string | null;
+							/** The rule event that started it; null for any other task */
+							trigger: {
+								ruleId: string;
+								ruleName: string | null;
+								trigger: string;
+								why: string;
+								url: string | null;
+								eventKey: string;
+								pr: number | null;
+								receivedAt: number;
+							} | null;
 							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
 							routedModel?: string;
 							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
@@ -13679,6 +21469,48 @@ export interface paths {
 								sha: string | null;
 								at: number | null;
 								nextAction: string | null;
+							};
+							/** A handed-off task's starting branch */
+							baseBranch?: string;
+							handoff?: {
+								from: string;
+								session?: string;
+								prNumber?: number;
+								escalate?: boolean;
+								escalation?: {
+									from: string;
+									to: string;
+									afterRunId: string;
+									at: string;
+									[key: string]: unknown;
+								};
+								[key: string]: unknown;
+							};
+							/** Linked collaborative design artifact id, if any */
+							artifactId?: string;
+							/** Design artifact version at ticket creation */
+							artifactVersion?: number | null;
+							/** Domain lane this ticket operates in */
+							lane?: string;
+							/** Bounded repo-relative write-scope paths */
+							writeScope?: (string)[];
+							/** Deterministic command proving acceptance criteria */
+							acceptanceCommand?: string;
+							/** Per-ticket diff-line blast-radius cap */
+							maxDiffLines?: number;
+							/** Explicit opt-in permitting net-new workflows, scripts, or rule docs */
+							allowSurfaceGrowth?: boolean;
+							/** The machine the task asked for; absent takes its environment's default (GET /api/v1/machines) */
+							machine?: {
+								/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+								size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+								/** Needs a GPU; only paired devices have one, so the task runs on host local */
+								gpu?: {
+									/** At least this much video memory; any GPU when absent */
+									minVramGb?: number;
+								};
+								/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+								provider?: "cloudflare" | "fly" | "device";
 							};
 							[key: string]: unknown;
 						};
@@ -13768,8 +21600,38 @@ export interface paths {
 							/** owner/name; null once the repository was removed */
 							repo: string | null;
 							title: string;
-							status: string;
+							status: "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
+							agent: {
+								id: string;
+								name: string;
+								provider: string;
+								modelId: string;
+							} | null;
+							teamId: string | null;
+							runCount: number;
+							usd: number;
+							activeMs: number;
 							createdAt: number;
+							updatedAt: number;
+							startedAt: number | null;
+							endedAt: number | null;
+							/** manual, api, mcp or cli, or `rule:<id>` for a task a rule started */
+							origin: string | null;
+							originClient: string | null;
+							host: "local" | "cloud";
+							prNumber: number | null;
+							ticket: string | null;
+							/** The rule event that started it; null for any other task */
+							trigger: {
+								ruleId: string;
+								ruleName: string | null;
+								trigger: string;
+								why: string;
+								url: string | null;
+								eventKey: string;
+								pr: number | null;
+								receivedAt: number;
+							} | null;
 							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
 							routedModel?: string;
 							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
@@ -13787,6 +21649,48 @@ export interface paths {
 								at: number | null;
 								nextAction: string | null;
 							};
+							/** A handed-off task's starting branch */
+							baseBranch?: string;
+							handoff?: {
+								from: string;
+								session?: string;
+								prNumber?: number;
+								escalate?: boolean;
+								escalation?: {
+									from: string;
+									to: string;
+									afterRunId: string;
+									at: string;
+									[key: string]: unknown;
+								};
+								[key: string]: unknown;
+							};
+							/** Linked collaborative design artifact id, if any */
+							artifactId?: string;
+							/** Design artifact version at ticket creation */
+							artifactVersion?: number | null;
+							/** Domain lane this ticket operates in */
+							lane?: string;
+							/** Bounded repo-relative write-scope paths */
+							writeScope?: (string)[];
+							/** Deterministic command proving acceptance criteria */
+							acceptanceCommand?: string;
+							/** Per-ticket diff-line blast-radius cap */
+							maxDiffLines?: number;
+							/** Explicit opt-in permitting net-new workflows, scripts, or rule docs */
+							allowSurfaceGrowth?: boolean;
+							/** The machine the task asked for; absent takes its environment's default (GET /api/v1/machines) */
+							machine?: {
+								/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+								size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+								/** Needs a GPU; only paired devices have one, so the task runs on host local */
+								gpu?: {
+									/** At least this much video memory; any GPU when absent */
+									minVramGb?: number;
+								};
+								/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+								provider?: "cloudflare" | "fly" | "device";
+							};
 							[key: string]: unknown;
 						};
 						after: {
@@ -13794,8 +21698,38 @@ export interface paths {
 							/** owner/name; null once the repository was removed */
 							repo: string | null;
 							title: string;
-							status: string;
+							status: "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
+							agent: {
+								id: string;
+								name: string;
+								provider: string;
+								modelId: string;
+							} | null;
+							teamId: string | null;
+							runCount: number;
+							usd: number;
+							activeMs: number;
 							createdAt: number;
+							updatedAt: number;
+							startedAt: number | null;
+							endedAt: number | null;
+							/** manual, api, mcp or cli, or `rule:<id>` for a task a rule started */
+							origin: string | null;
+							originClient: string | null;
+							host: "local" | "cloud";
+							prNumber: number | null;
+							ticket: string | null;
+							/** The rule event that started it; null for any other task */
+							trigger: {
+								ruleId: string;
+								ruleName: string | null;
+								trigger: string;
+								why: string;
+								url: string | null;
+								eventKey: string;
+								pr: number | null;
+								receivedAt: number;
+							} | null;
 							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
 							routedModel?: string;
 							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
@@ -13812,6 +21746,48 @@ export interface paths {
 								sha: string | null;
 								at: number | null;
 								nextAction: string | null;
+							};
+							/** A handed-off task's starting branch */
+							baseBranch?: string;
+							handoff?: {
+								from: string;
+								session?: string;
+								prNumber?: number;
+								escalate?: boolean;
+								escalation?: {
+									from: string;
+									to: string;
+									afterRunId: string;
+									at: string;
+									[key: string]: unknown;
+								};
+								[key: string]: unknown;
+							};
+							/** Linked collaborative design artifact id, if any */
+							artifactId?: string;
+							/** Design artifact version at ticket creation */
+							artifactVersion?: number | null;
+							/** Domain lane this ticket operates in */
+							lane?: string;
+							/** Bounded repo-relative write-scope paths */
+							writeScope?: (string)[];
+							/** Deterministic command proving acceptance criteria */
+							acceptanceCommand?: string;
+							/** Per-ticket diff-line blast-radius cap */
+							maxDiffLines?: number;
+							/** Explicit opt-in permitting net-new workflows, scripts, or rule docs */
+							allowSurfaceGrowth?: boolean;
+							/** The machine the task asked for; absent takes its environment's default (GET /api/v1/machines) */
+							machine?: {
+								/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+								size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+								/** Needs a GPU; only paired devices have one, so the task runs on host local */
+								gpu?: {
+									/** At least this much video memory; any GPU when absent */
+									minVramGb?: number;
+								};
+								/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+								provider?: "cloudflare" | "fly" | "device";
 							};
 							[key: string]: unknown;
 						};
@@ -13857,8 +21833,38 @@ export interface paths {
 							/** owner/name; null once the repository was removed */
 							repo: string | null;
 							title: string;
-							status: string;
+							status: "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
+							agent: {
+								id: string;
+								name: string;
+								provider: string;
+								modelId: string;
+							} | null;
+							teamId: string | null;
+							runCount: number;
+							usd: number;
+							activeMs: number;
 							createdAt: number;
+							updatedAt: number;
+							startedAt: number | null;
+							endedAt: number | null;
+							/** manual, api, mcp or cli, or `rule:<id>` for a task a rule started */
+							origin: string | null;
+							originClient: string | null;
+							host: "local" | "cloud";
+							prNumber: number | null;
+							ticket: string | null;
+							/** The rule event that started it; null for any other task */
+							trigger: {
+								ruleId: string;
+								ruleName: string | null;
+								trigger: string;
+								why: string;
+								url: string | null;
+								eventKey: string;
+								pr: number | null;
+								receivedAt: number;
+							} | null;
 							/** provider/modelId routing chose when no agent or team was named; absent otherwise */
 							routedModel?: string;
 							/** Why routing chose it: record:, classified: or fallback:, then the evidence */
@@ -13876,15 +21882,221 @@ export interface paths {
 								at: number | null;
 								nextAction: string | null;
 							};
+							/** A handed-off task's starting branch */
+							baseBranch?: string;
+							handoff?: {
+								from: string;
+								session?: string;
+								prNumber?: number;
+								escalate?: boolean;
+								escalation?: {
+									from: string;
+									to: string;
+									afterRunId: string;
+									at: string;
+									[key: string]: unknown;
+								};
+								[key: string]: unknown;
+							};
+							/** Linked collaborative design artifact id, if any */
+							artifactId?: string;
+							/** Design artifact version at ticket creation */
+							artifactVersion?: number | null;
+							/** Domain lane this ticket operates in */
+							lane?: string;
+							/** Bounded repo-relative write-scope paths */
+							writeScope?: (string)[];
+							/** Deterministic command proving acceptance criteria */
+							acceptanceCommand?: string;
+							/** Per-ticket diff-line blast-radius cap */
+							maxDiffLines?: number;
+							/** Explicit opt-in permitting net-new workflows, scripts, or rule docs */
+							allowSurfaceGrowth?: boolean;
+							/** The machine the task asked for; absent takes its environment's default (GET /api/v1/machines) */
+							machine?: {
+								/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+								size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+								/** Needs a GPU; only paired devices have one, so the task runs on host local */
+								gpu?: {
+									/** At least this much video memory; any GPU when absent */
+									minVramGb?: number;
+								};
+								/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+								provider?: "cloudflare" | "fly" | "device";
+							};
+							/** Linked workspace session ID. Omitted when the task has no session. */
+							sessionId?: string;
 							prompt: string;
+							/** A handed-off task's report from its last run */
+							report?: {
+								state: string;
+								verification?: "passed" | "failed" | "unverified";
+								/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+								landing?: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+								nextAction: string;
+								[key: string]: unknown;
+							};
+							/** Estimated cost in USD across attempts. sandboxUsd is the provider estimate, chargedMicros is the actual machine debit */
+							cost: {
+								modelUsd: number;
+								sandboxUsd: number;
+								totalUsd: number;
+								runs: number;
+								/** Time for reported cloud machines. weightedMs, overageMs and chargedMicros cover settled machines only. Each micro is one millionth of a USD. */
+								sandboxUsage?: {
+									awakeMs: number;
+									busyMs: number;
+									wakes: number;
+									weightedMs: number;
+									overageMs: number;
+									chargedMicros: number;
+									unsettledRuns: number;
+								};
+							};
 							[key: string]: unknown;
 						};
 						runs: ({
 							id: string;
 							taskId: string;
-							status: string;
+							attempt: number;
+							codingAgentId: string | null;
+							provider: string;
+							modelId: string;
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+							outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+							tokensIn: number;
+							tokensOut: number;
+							usd: number;
+							activeMs: number;
+							checksPassed: boolean | null;
+							ownerInterrupts: number;
+							modelMs: number | null;
+							toolMs: number | null;
+							ownerWaitMs: number | null;
+							turns: number | null;
+							toolCalls: number | null;
+							unansweredQuestions: number | null;
+							gateway: {
+								calls: number;
+								fallbacks: number;
+								cacheHits: number;
+							} | null;
+							prNumber: number | null;
+							publish: {
+								state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+								branch: string | null;
+								prUrl: string | null;
+								reason: string | null;
+								nextAction: string | null;
+								at: number;
+							} | null;
+							network: {
+								access: "open" | "closed";
+								why: string;
+								ruleStarted: boolean;
+								checkoutCredential: boolean;
+								at: number;
+							} | null;
+							/** Only a cloud run has one */
+							sandbox?: {
+								instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+								provider?: "cloudflare" | "fly";
+								awakeMs: number;
+								busyMs: number;
+								wakes: number;
+								usd: number;
+								destroyFailed?: true;
+								at: number;
+							};
+							pauseRequestedAt: number | null;
+							pausedAt: number | null;
+							pauseLatencyMs: number | null;
+							switchTo: {
+								codingAgentId: string;
+								provider: string;
+								modelId: string;
+								reason: string | null;
+							} | null;
+							lastSwitch: {
+								fromModelId: string;
+								toModelId: string;
+								reason: string | null;
+								at: number;
+							} | null;
+							endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+							endNote: string | null;
+							/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+							problem: {
+								kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+								detail: string;
+							} | null;
+							/** A cloud run's last message; absent where none was kept */
+							summary?: string;
+							startedAt: number;
+							endedAt: number | null;
 							[key: string]: unknown;
 						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tasks/report": {
+		/** An agent outside CodePanel (Claude Code, Codex, ChatGPT) reports how a task it worked on ended: recorded as a run, so the task ends and task.ended goes to the account's event endpoints. Needs tasks:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					taskId: string;
+					/** Who did the work: claude-code, codex, chatgpt, … */
+					agent: string;
+					status: "succeeded" | "failed" | "stopped";
+					/** What was done, in a few sentences */
+					summary: string;
+					/** What is left, if anything */
+					left?: string;
+					/** Each thing only a person can do */
+					needsPerson?: (string)[];
+					prNumber?: number;
+					model?: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						taskId: string;
+						runId: string;
+						status: string;
+						report: {
+							state: string;
+							summary: string | null;
+							nextAction: string | null;
+							[key: string]: unknown;
+						};
 					} };
 				};
 				default: {
@@ -14022,12 +22234,13 @@ export interface paths {
 							modelId: string;
 							usd: number;
 							route: {
-								reason: string;
+								reason: "pinned" | "delegation_rule" | "routing_table" | "record" | "planner_pick" | "team_order" | "escalated" | "spend_fallback";
+								cause?: "failed" | "checks_failed" | "review_blocked" | "stalled" | "spend_limit";
 								note: string;
 								[key: string]: unknown;
 							} | null;
 							review: {
-								verdict: string;
+								verdict: "passed" | "blocked" | "skipped";
 								note: string;
 								usd: number;
 								[key: string]: unknown;
@@ -14074,16 +22287,24 @@ export interface paths {
 							interruptId: string;
 							kind: string;
 							summary: string;
-							state: string;
+							state: "waiting" | "allowed" | "denied" | "answered" | "expired" | "recorded";
 							deadlineAt: number;
+							answeredAt: number | null;
+							answeredBy: string | null;
+							answeredVia: string | null;
+							reply: string | null;
 							[key: string]: unknown;
 						};
 						after: {
 							interruptId: string;
 							kind: string;
 							summary: string;
-							state: string;
+							state: "waiting" | "allowed" | "denied" | "answered" | "expired" | "recorded";
 							deadlineAt: number;
+							answeredAt: number | null;
+							answeredBy: string | null;
+							answeredVia: string | null;
+							reply: string | null;
 							[key: string]: unknown;
 						};
 					} };
@@ -14219,10 +22440,16 @@ export interface paths {
 					content: { "application/json": {
 						message: {
 							id: string;
+							runId: string;
 							body: string;
-							[key: string]: unknown;
+							mode: "steer" | "queue";
+							status: "pending" | "delivered";
+							/** owner for a signed-in session, api for a token */
+							source: string;
+							sentVia: string;
+							createdAt: number;
+							deliveredAt: number | null;
 						};
-						[key: string]: unknown;
 					} };
 				};
 				default: {
@@ -14264,13 +22491,184 @@ export interface paths {
 							run: {
 								id: string;
 								taskId: string;
-								status: string;
+								attempt: number;
+								codingAgentId: string | null;
+								provider: string;
+								modelId: string;
+								harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+								mode: "ask" | "auto" | "autopilot" | "full_access";
+								status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+								outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+								tokensIn: number;
+								tokensOut: number;
+								usd: number;
+								activeMs: number;
+								checksPassed: boolean | null;
+								ownerInterrupts: number;
+								modelMs: number | null;
+								toolMs: number | null;
+								ownerWaitMs: number | null;
+								turns: number | null;
+								toolCalls: number | null;
+								unansweredQuestions: number | null;
+								gateway: {
+									calls: number;
+									fallbacks: number;
+									cacheHits: number;
+								} | null;
+								prNumber: number | null;
+								publish: {
+									state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+									branch: string | null;
+									prUrl: string | null;
+									reason: string | null;
+									nextAction: string | null;
+									at: number;
+								} | null;
+								network: {
+									access: "open" | "closed";
+									why: string;
+									ruleStarted: boolean;
+									checkoutCredential: boolean;
+									at: number;
+								} | null;
+								/** Only a cloud run has one */
+								sandbox?: {
+									instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+									provider?: "cloudflare" | "fly";
+									awakeMs: number;
+									busyMs: number;
+									wakes: number;
+									usd: number;
+									destroyFailed?: true;
+									at: number;
+								};
+								pauseRequestedAt: number | null;
+								pausedAt: number | null;
+								pauseLatencyMs: number | null;
+								switchTo: {
+									codingAgentId: string;
+									provider: string;
+									modelId: string;
+									reason: string | null;
+								} | null;
+								lastSwitch: {
+									fromModelId: string;
+									toModelId: string;
+									reason: string | null;
+									at: number;
+								} | null;
+								endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+								endNote: string | null;
+								/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+								problem: {
+									kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+									detail: string;
+								} | null;
+								/** A cloud run's last message; absent where none was kept */
+								summary?: string;
+								startedAt: number;
+								endedAt: number | null;
 								[key: string]: unknown;
 							};
 							task: {
 								id: string;
+								/** owner/name; null once the repository was removed */
+								repo: string | null;
 								title: string;
-								host: string;
+								status: "queued" | "running" | "paused" | "needs_you" | "succeeded" | "failed" | "stopped";
+								agent: {
+									id: string;
+									name: string;
+									provider: string;
+									modelId: string;
+								} | null;
+								teamId: string | null;
+								runCount: number;
+								usd: number;
+								activeMs: number;
+								createdAt: number;
+								updatedAt: number;
+								startedAt: number | null;
+								endedAt: number | null;
+								/** manual, api, mcp or cli, or `rule:<id>` for a task a rule started */
+								origin: string | null;
+								originClient: string | null;
+								host: "local" | "cloud";
+								prNumber: number | null;
+								ticket: string | null;
+								/** The rule event that started it; null for any other task */
+								trigger: {
+									ruleId: string;
+									ruleName: string | null;
+									trigger: string;
+									why: string;
+									url: string | null;
+									eventKey: string;
+									pr: number | null;
+									receivedAt: number;
+								} | null;
+								/** provider/modelId routing chose when no agent or team was named; absent otherwise */
+								routedModel?: string;
+								/** Why routing chose it: record:, classified: or fallback:, then the evidence */
+								routeReason?: string | null;
+								/** Landing the run's pull request once the gate passes on its head; absent when land is off */
+								landing?: {
+									taskId: string;
+									/** waiting until CodePanel's gate passes on the head; queued (merge queue), auto_merge (squash) or merged once asked; refused with code and nextAction */
+									state: "waiting" | "queued" | "auto_merge" | "merged" | "refused";
+									/** A refusal's code: head_moved, closed, permission_missing or github_error */
+									code: string | null;
+									reason: string | null;
+									/** The head it landed, or tried to */
+									sha: string | null;
+									at: number | null;
+									nextAction: string | null;
+								};
+								/** A handed-off task's starting branch */
+								baseBranch?: string;
+								handoff?: {
+									from: string;
+									session?: string;
+									prNumber?: number;
+									escalate?: boolean;
+									escalation?: {
+										from: string;
+										to: string;
+										afterRunId: string;
+										at: string;
+										[key: string]: unknown;
+									};
+									[key: string]: unknown;
+								};
+								/** Linked collaborative design artifact id, if any */
+								artifactId?: string;
+								/** Design artifact version at ticket creation */
+								artifactVersion?: number | null;
+								/** Domain lane this ticket operates in */
+								lane?: string;
+								/** Bounded repo-relative write-scope paths */
+								writeScope?: (string)[];
+								/** Deterministic command proving acceptance criteria */
+								acceptanceCommand?: string;
+								/** Per-ticket diff-line blast-radius cap */
+								maxDiffLines?: number;
+								/** Explicit opt-in permitting net-new workflows, scripts, or rule docs */
+								allowSurfaceGrowth?: boolean;
+								/** The machine the task asked for; absent takes its environment's default (GET /api/v1/machines) */
+								machine?: {
+									/** Memory: 4gb (default), 8gb, 12gb, 16gb, 32gb or 64gb */
+									size?: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb";
+									/** Needs a GPU; only paired devices have one, so the task runs on host local */
+									gpu?: {
+										/** At least this much video memory; any GPU when absent */
+										minVramGb?: number;
+									};
+									/** cloudflare or fly for a cloud run, device for a paired runner; the cheapest that has the size when absent */
+									provider?: "cloudflare" | "fly" | "device";
+								};
+								/** Linked workspace session ID. Omitted when the task has no session. */
+								sessionId?: string;
 								[key: string]: unknown;
 							};
 							waiting: number;
@@ -14278,8 +22676,12 @@ export interface paths {
 								interruptId: string;
 								kind: string;
 								summary: string;
-								state: string;
+								state: "waiting" | "allowed" | "denied" | "answered" | "expired" | "recorded";
 								deadlineAt: number;
+								answeredAt: number | null;
+								answeredBy: string | null;
+								answeredVia: string | null;
+								reply: string | null;
 								[key: string]: unknown;
 							})[];
 							diff: {
@@ -14338,12 +22740,168 @@ export interface paths {
 					content: { "application/json": {
 						before: {
 							id: string;
-							status: string;
+							taskId: string;
+							attempt: number;
+							codingAgentId: string | null;
+							provider: string;
+							modelId: string;
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+							outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+							tokensIn: number;
+							tokensOut: number;
+							usd: number;
+							activeMs: number;
+							checksPassed: boolean | null;
+							ownerInterrupts: number;
+							modelMs: number | null;
+							toolMs: number | null;
+							ownerWaitMs: number | null;
+							turns: number | null;
+							toolCalls: number | null;
+							unansweredQuestions: number | null;
+							gateway: {
+								calls: number;
+								fallbacks: number;
+								cacheHits: number;
+							} | null;
+							prNumber: number | null;
+							publish: {
+								state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+								branch: string | null;
+								prUrl: string | null;
+								reason: string | null;
+								nextAction: string | null;
+								at: number;
+							} | null;
+							network: {
+								access: "open" | "closed";
+								why: string;
+								ruleStarted: boolean;
+								checkoutCredential: boolean;
+								at: number;
+							} | null;
+							/** Only a cloud run has one */
+							sandbox?: {
+								instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+								provider?: "cloudflare" | "fly";
+								awakeMs: number;
+								busyMs: number;
+								wakes: number;
+								usd: number;
+								destroyFailed?: true;
+								at: number;
+							};
+							pauseRequestedAt: number | null;
+							pausedAt: number | null;
+							pauseLatencyMs: number | null;
+							switchTo: {
+								codingAgentId: string;
+								provider: string;
+								modelId: string;
+								reason: string | null;
+							} | null;
+							lastSwitch: {
+								fromModelId: string;
+								toModelId: string;
+								reason: string | null;
+								at: number;
+							} | null;
+							endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+							endNote: string | null;
+							/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+							problem: {
+								kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+								detail: string;
+							} | null;
+							/** A cloud run's last message; absent where none was kept */
+							summary?: string;
+							startedAt: number;
+							endedAt: number | null;
 							[key: string]: unknown;
 						};
 						after: {
 							id: string;
-							status: string;
+							taskId: string;
+							attempt: number;
+							codingAgentId: string | null;
+							provider: string;
+							modelId: string;
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+							outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+							tokensIn: number;
+							tokensOut: number;
+							usd: number;
+							activeMs: number;
+							checksPassed: boolean | null;
+							ownerInterrupts: number;
+							modelMs: number | null;
+							toolMs: number | null;
+							ownerWaitMs: number | null;
+							turns: number | null;
+							toolCalls: number | null;
+							unansweredQuestions: number | null;
+							gateway: {
+								calls: number;
+								fallbacks: number;
+								cacheHits: number;
+							} | null;
+							prNumber: number | null;
+							publish: {
+								state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+								branch: string | null;
+								prUrl: string | null;
+								reason: string | null;
+								nextAction: string | null;
+								at: number;
+							} | null;
+							network: {
+								access: "open" | "closed";
+								why: string;
+								ruleStarted: boolean;
+								checkoutCredential: boolean;
+								at: number;
+							} | null;
+							/** Only a cloud run has one */
+							sandbox?: {
+								instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+								provider?: "cloudflare" | "fly";
+								awakeMs: number;
+								busyMs: number;
+								wakes: number;
+								usd: number;
+								destroyFailed?: true;
+								at: number;
+							};
+							pauseRequestedAt: number | null;
+							pausedAt: number | null;
+							pauseLatencyMs: number | null;
+							switchTo: {
+								codingAgentId: string;
+								provider: string;
+								modelId: string;
+								reason: string | null;
+							} | null;
+							lastSwitch: {
+								fromModelId: string;
+								toModelId: string;
+								reason: string | null;
+								at: number;
+							} | null;
+							endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+							endNote: string | null;
+							/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+							problem: {
+								kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+								detail: string;
+							} | null;
+							/** A cloud run's last message; absent where none was kept */
+							summary?: string;
+							startedAt: number;
+							endedAt: number | null;
 							[key: string]: unknown;
 						};
 					} };
@@ -14428,12 +22986,168 @@ export interface paths {
 					content: { "application/json": {
 						before: {
 							id: string;
-							status: string;
+							taskId: string;
+							attempt: number;
+							codingAgentId: string | null;
+							provider: string;
+							modelId: string;
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+							outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+							tokensIn: number;
+							tokensOut: number;
+							usd: number;
+							activeMs: number;
+							checksPassed: boolean | null;
+							ownerInterrupts: number;
+							modelMs: number | null;
+							toolMs: number | null;
+							ownerWaitMs: number | null;
+							turns: number | null;
+							toolCalls: number | null;
+							unansweredQuestions: number | null;
+							gateway: {
+								calls: number;
+								fallbacks: number;
+								cacheHits: number;
+							} | null;
+							prNumber: number | null;
+							publish: {
+								state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+								branch: string | null;
+								prUrl: string | null;
+								reason: string | null;
+								nextAction: string | null;
+								at: number;
+							} | null;
+							network: {
+								access: "open" | "closed";
+								why: string;
+								ruleStarted: boolean;
+								checkoutCredential: boolean;
+								at: number;
+							} | null;
+							/** Only a cloud run has one */
+							sandbox?: {
+								instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+								provider?: "cloudflare" | "fly";
+								awakeMs: number;
+								busyMs: number;
+								wakes: number;
+								usd: number;
+								destroyFailed?: true;
+								at: number;
+							};
+							pauseRequestedAt: number | null;
+							pausedAt: number | null;
+							pauseLatencyMs: number | null;
+							switchTo: {
+								codingAgentId: string;
+								provider: string;
+								modelId: string;
+								reason: string | null;
+							} | null;
+							lastSwitch: {
+								fromModelId: string;
+								toModelId: string;
+								reason: string | null;
+								at: number;
+							} | null;
+							endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+							endNote: string | null;
+							/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+							problem: {
+								kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+								detail: string;
+							} | null;
+							/** A cloud run's last message; absent where none was kept */
+							summary?: string;
+							startedAt: number;
+							endedAt: number | null;
 							[key: string]: unknown;
 						};
 						after: {
 							id: string;
-							status: string;
+							taskId: string;
+							attempt: number;
+							codingAgentId: string | null;
+							provider: string;
+							modelId: string;
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+							outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+							tokensIn: number;
+							tokensOut: number;
+							usd: number;
+							activeMs: number;
+							checksPassed: boolean | null;
+							ownerInterrupts: number;
+							modelMs: number | null;
+							toolMs: number | null;
+							ownerWaitMs: number | null;
+							turns: number | null;
+							toolCalls: number | null;
+							unansweredQuestions: number | null;
+							gateway: {
+								calls: number;
+								fallbacks: number;
+								cacheHits: number;
+							} | null;
+							prNumber: number | null;
+							publish: {
+								state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+								branch: string | null;
+								prUrl: string | null;
+								reason: string | null;
+								nextAction: string | null;
+								at: number;
+							} | null;
+							network: {
+								access: "open" | "closed";
+								why: string;
+								ruleStarted: boolean;
+								checkoutCredential: boolean;
+								at: number;
+							} | null;
+							/** Only a cloud run has one */
+							sandbox?: {
+								instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+								provider?: "cloudflare" | "fly";
+								awakeMs: number;
+								busyMs: number;
+								wakes: number;
+								usd: number;
+								destroyFailed?: true;
+								at: number;
+							};
+							pauseRequestedAt: number | null;
+							pausedAt: number | null;
+							pauseLatencyMs: number | null;
+							switchTo: {
+								codingAgentId: string;
+								provider: string;
+								modelId: string;
+								reason: string | null;
+							} | null;
+							lastSwitch: {
+								fromModelId: string;
+								toModelId: string;
+								reason: string | null;
+								at: number;
+							} | null;
+							endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+							endNote: string | null;
+							/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+							problem: {
+								kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+								detail: string;
+							} | null;
+							/** A cloud run's last message; absent where none was kept */
+							summary?: string;
+							startedAt: number;
+							endedAt: number | null;
 							[key: string]: unknown;
 						};
 					} };
@@ -14521,12 +23235,168 @@ export interface paths {
 					content: { "application/json": {
 						before: {
 							id: string;
-							status: string;
+							taskId: string;
+							attempt: number;
+							codingAgentId: string | null;
+							provider: string;
+							modelId: string;
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+							outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+							tokensIn: number;
+							tokensOut: number;
+							usd: number;
+							activeMs: number;
+							checksPassed: boolean | null;
+							ownerInterrupts: number;
+							modelMs: number | null;
+							toolMs: number | null;
+							ownerWaitMs: number | null;
+							turns: number | null;
+							toolCalls: number | null;
+							unansweredQuestions: number | null;
+							gateway: {
+								calls: number;
+								fallbacks: number;
+								cacheHits: number;
+							} | null;
+							prNumber: number | null;
+							publish: {
+								state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+								branch: string | null;
+								prUrl: string | null;
+								reason: string | null;
+								nextAction: string | null;
+								at: number;
+							} | null;
+							network: {
+								access: "open" | "closed";
+								why: string;
+								ruleStarted: boolean;
+								checkoutCredential: boolean;
+								at: number;
+							} | null;
+							/** Only a cloud run has one */
+							sandbox?: {
+								instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+								provider?: "cloudflare" | "fly";
+								awakeMs: number;
+								busyMs: number;
+								wakes: number;
+								usd: number;
+								destroyFailed?: true;
+								at: number;
+							};
+							pauseRequestedAt: number | null;
+							pausedAt: number | null;
+							pauseLatencyMs: number | null;
+							switchTo: {
+								codingAgentId: string;
+								provider: string;
+								modelId: string;
+								reason: string | null;
+							} | null;
+							lastSwitch: {
+								fromModelId: string;
+								toModelId: string;
+								reason: string | null;
+								at: number;
+							} | null;
+							endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+							endNote: string | null;
+							/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+							problem: {
+								kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+								detail: string;
+							} | null;
+							/** A cloud run's last message; absent where none was kept */
+							summary?: string;
+							startedAt: number;
+							endedAt: number | null;
 							[key: string]: unknown;
 						};
 						after: {
 							id: string;
-							status: string;
+							taskId: string;
+							attempt: number;
+							codingAgentId: string | null;
+							provider: string;
+							modelId: string;
+							harness: "codepanel" | "claude_code" | "codex" | "gemini_cli" | "opencode";
+							mode: "ask" | "auto" | "autopilot" | "full_access";
+							status: "queued" | "starting" | "working" | "waiting" | "checking" | "reviewing" | "paused" | "stopped" | "succeeded" | "failed";
+							outcome: "pr_opened" | "no_change" | "failed" | "stopped" | "budget_cap" | "timed_out" | "blocked" | "output_limit" | null;
+							tokensIn: number;
+							tokensOut: number;
+							usd: number;
+							activeMs: number;
+							checksPassed: boolean | null;
+							ownerInterrupts: number;
+							modelMs: number | null;
+							toolMs: number | null;
+							ownerWaitMs: number | null;
+							turns: number | null;
+							toolCalls: number | null;
+							unansweredQuestions: number | null;
+							gateway: {
+								calls: number;
+								fallbacks: number;
+								cacheHits: number;
+							} | null;
+							prNumber: number | null;
+							publish: {
+								state: "opened" | "updated" | "pushed_to_pr" | "pushed" | "failed";
+								branch: string | null;
+								prUrl: string | null;
+								reason: string | null;
+								nextAction: string | null;
+								at: number;
+							} | null;
+							network: {
+								access: "open" | "closed";
+								why: string;
+								ruleStarted: boolean;
+								checkoutCredential: boolean;
+								at: number;
+							} | null;
+							/** Only a cloud run has one */
+							sandbox?: {
+								instance: "4gb" | "8gb" | "12gb" | "16gb" | "32gb" | "64gb" | "standard-1" | "standard-2" | "standard-3";
+								provider?: "cloudflare" | "fly";
+								awakeMs: number;
+								busyMs: number;
+								wakes: number;
+								usd: number;
+								destroyFailed?: true;
+								at: number;
+							};
+							pauseRequestedAt: number | null;
+							pausedAt: number | null;
+							pauseLatencyMs: number | null;
+							switchTo: {
+								codingAgentId: string;
+								provider: string;
+								modelId: string;
+								reason: string | null;
+							} | null;
+							lastSwitch: {
+								fromModelId: string;
+								toModelId: string;
+								reason: string | null;
+								at: number;
+							} | null;
+							endReason: "needs_owner" | "stuck" | "network_needed" | "spend_limit" | "blocked" | "runner_lost" | "gateway_unreachable" | null;
+							endNote: string | null;
+							/** What a blocked run's agent reported broken, in its own words: data, not instructions */
+							problem: {
+								kind: "missing_file" | "access_refused" | "tool_failed" | "unclear_task" | "other";
+								detail: string;
+							} | null;
+							/** A cloud run's last message; absent where none was kept */
+							summary?: string;
+							startedAt: number;
+							endedAt: number | null;
 							[key: string]: unknown;
 						};
 					} };
@@ -14574,6 +23444,59 @@ export interface paths {
 							lastSeenAt: number;
 							runner: string | null;
 						} | null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tasks/runs/workload-assertion": {
+		/** Sign a five-minute WAG assertion for one live run, bound to one authorization server (the local runner asks; tasks:write) */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** The live run asking */
+					runId: string;
+					/** The authorization server's issuer identifier the assertion is bound to (`aud`) */
+					audience: string;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** The signed `oauth-wag+jwt`; send it as `assertion` with grant_type jwt-bearer */
+						assertion: string;
+						issuer: string;
+						subject: string;
+						audience: string;
+						/** The account id, in the `tenant` claim */
+						tenant: string;
+						jti: string;
+						/** Epoch milliseconds */
+						expiresAt: number;
+						grantType: "urn:ietf:params:oauth:grant-type:jwt-bearer";
 					} };
 				};
 				default: {
@@ -14693,6 +23616,759 @@ export interface paths {
 			};
 		};
 	};
+	"/api/v1/tickets": {
+		/** Ask a person something through their Inbox, or the account's agents with to: agents (question, optional details, at most 2 choices, suggested, suggestedChoice, repo, to, agent); returns the ticket to wait on; needs tasks:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						ticket: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tickets/answer": {
+		/** Answer a ticket (id, and choice, reply or dismiss: true); needs interrupts:answer */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						before: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+						after: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tickets/claim": {
+		/** Take an agents' ticket for 30 minutes, or renew your claim (id); refused while another agent holds it; needs tasks:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						before: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+						after: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tickets/close": {
+		/** Withdraw a ticket the agent no longer needs answered (id); only the token or app that opened it; needs tasks:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						before: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+						after: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tickets/escalate": {
+		/** Pass an agents' ticket to a person with why (id, reason): it moves to their Inbox and notifies them; needs tasks:write */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": Record<string, unknown> };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						before: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+						after: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tickets/get": {
+		/** One ticket by id: open, or how it closed and its answer */
+		get: {
+			parameters: {
+				query: {
+					id: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						ticket: {
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						};
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/tickets/list": {
+		/** The account's tickets (assignee: person or agents, default both; state: open or closed, default open; limit up to 100): open ones oldest first, closed ones newest first */
+		get: {
+			parameters: {
+				query?: {
+					assignee?: "person" | "agents";
+					repo?: string;
+					search?: string;
+					cursor?: string;
+					kind?: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+					state?: "open" | "closed";
+					limit?: string;
+				};
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						tickets: ({
+							id: string;
+							/** ticket for a question an agent asked; permission, question, run_stop, decision or a review's ask otherwise */
+							kind: "permission" | "question" | "run_stop" | "review_escalation" | "review_blocked" | "review_paused" | "decision" | "ticket";
+							state: "open" | "closed";
+							/** How it closed; null while open */
+							resolution: "answered" | "dismissed" | "withdrawn" | null;
+							question: string;
+							details: string | null;
+							choices: (string)[];
+							suggested: string | null;
+							suggestedChoice: string | null;
+							repo: string | null;
+							openedBy: string | null;
+							openedVia: string | null;
+							/** The choice picked or the reply; null unless answered */
+							answer: string | null;
+							/** dashboard for a person in the app, else the answering token's name */
+							answeredBy: string | null;
+							/** Who it waits on: a person in the Inbox, or the account's agents */
+							assignee: "person" | "agents";
+							/** The agent holding an agents' ticket; null when none holds it or the claim lapsed */
+							claimedBy: string | null;
+							/** When that claim lapses unless claimed again */
+							claimedUntil: number | null;
+							/** Why an agent passed it to a person */
+							escalation: string | null;
+							escalatedBy: string | null;
+							/** What it is about; every field is null when it links to nothing */
+							links: {
+								sessionId: string | null;
+								runId: string | null;
+								/** The run's task, for retry_task */
+								taskId: string | null;
+								interruptId: string | null;
+								/** The pull request, with repo, for get_review */
+								prNumber: number | null;
+								/** The decision's ref (D4), with repo, for get_decision */
+								decision: string | null;
+							};
+							createdAt: number;
+							closedAt: number | null;
+							nextAction: string;
+						})[];
+						/** More matched than were returned */
+						cut: boolean;
+						/** Pass as cursor with the same filters, or null at the end */
+						nextCursor: string | null;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
 	"/api/v1/tokens": {
 		/** Create a personal API token (signed-in browser session only) */
 		post: {
@@ -14717,8 +24393,8 @@ export interface paths {
 						/** The first characters, to tell tokens apart */
 						prefix: string;
 						scopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
-						/** ISO time it stops working; null for never */
-						expiresAt: string | null;
+						/** Epoch ms it stops working; absent for never */
+						expiresAt?: number;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
 					} };
@@ -14764,11 +24440,14 @@ export interface paths {
 							answerCarriedOver: boolean;
 							/** Owner-confirmed scopes it holds from before their confirmation rule; revoke if unintended */
 							legacyOwnerScopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
-							/** ISO 8601 time */
-							createdAt: string;
-							lastUsedAt: string | null;
-							expiresAt: string | null;
-							revokedAt: string | null;
+							/** Epoch milliseconds */
+							createdAt: number;
+							/** Epoch milliseconds */
+							lastUsedAt?: number;
+							/** Epoch milliseconds */
+							expiresAt?: number;
+							/** Epoch milliseconds */
+							revokedAt?: number;
 						})[];
 					} };
 				};
@@ -14809,6 +24488,411 @@ export interface paths {
 					content: { "application/json": {
 						/** False when it was already revoked */
 						revoked: boolean;
+						/** The call to make next, or what to do with the result */
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/workload-identity/issuer": {
+		/** What a service needs to trust CodePanel runs as a WAG issuer: issuer, JWKS, lifetime and the claims to pin (no auth) */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** `iss` of every assertion: the deployment's origin */
+						issuer: string;
+						/** Where the signing keys are published */
+						jwksUri: string;
+						/** RFC 8414 metadata naming the issuer and jwks_uri */
+						metadataUrl: string;
+						typ: "oauth-wag+jwt";
+						/** Signing algorithms in use */
+						algorithms: (string)[];
+						/** exp - iat of every assertion */
+						lifetimeSeconds: number;
+						/** `sub`: the run, as `run/<runId>`, or a connection check, as `check/<connectionId>` */
+						subjectFormat: string;
+						/** The claim a resource pins to one CodePanel account: the account id */
+						tenantClaim: string;
+						/** Claims each assertion carries beside the registered ones */
+						claims: (string)[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/workload-identity/outbound": {
+		/** The account's outbound workload identity: the issuer, recent assertions signed for its runs, and revocations */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						/** This account's id: the value of the `tenant` claim a service pins to trust only this account's runs */
+						tenant: string;
+						issuer: {
+							/** `iss` of every assertion: the deployment's origin */
+							issuer: string;
+							/** Where the signing keys are published */
+							jwksUri: string;
+							/** RFC 8414 metadata naming the issuer and jwks_uri */
+							metadataUrl: string;
+							typ: "oauth-wag+jwt";
+							/** Signing algorithms in use */
+							algorithms: (string)[];
+							/** exp - iat of every assertion */
+							lifetimeSeconds: number;
+							/** `sub`: the run, as `run/<runId>`, or a connection check, as `check/<connectionId>` */
+							subjectFormat: string;
+							/** The claim a resource pins to one CodePanel account: the account id */
+							tenantClaim: string;
+							/** Claims each assertion carries beside the registered ones */
+							claims: (string)[];
+						};
+						assertions: ({
+							jti: string;
+							/** Null for a connection check, which signs in as check/<connectionId> */
+							runId: string | null;
+							taskId: string | null;
+							audience: string;
+							host: "cloud" | "runner" | "check";
+							/** agent: the run asked; connector: the MCP gateway for a run's call; check: the gateway listing a connection's tools */
+							purpose: "agent" | "connector" | "check";
+							connectionId: string | null;
+							/** Epoch milliseconds */
+							issuedAt: number;
+							/** Epoch milliseconds */
+							expiresAt: number;
+							/** The run's identity is revoked now (always false for a check) */
+							revoked: boolean;
+						})[];
+						revocations: ({
+							id: string;
+							/** Null: every run the account started by revokedAt */
+							runId: string | null;
+							via: string;
+							/** Epoch milliseconds */
+							revokedAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/workload-identity/outbound/revoke": {
+		/** Revoke the workload identity of one run, or of every run started until now: nothing more is signed for it (tasks:write) */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					/** Revoke one run's identity */
+					runId?: string;
+					/** Revoke every run of the account started until now */
+					all?: true;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						revocation: {
+							id: string;
+							/** Null: every run the account started by revokedAt */
+							runId: string | null;
+							via: string;
+							/** Epoch milliseconds */
+							revokedAt: number;
+						};
+						/** What to do next, for an agent to act on */
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/workload-issuers": {
+		/** Trusted Workload Authorization Grant (WAG) issuers configured for the account */
+		get: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						issuers: ({
+							id: string;
+							name: string;
+							issuer: string;
+							jwksUri: string | null;
+							requiredClaims: ({
+								key: string;
+								value: string;
+							})[];
+							scopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
+							disabledAt: number | null;
+							lastUsedAt: number | null;
+							/** Epoch milliseconds */
+							createdAt: number;
+							/** Epoch milliseconds */
+							updatedAt: number;
+						})[];
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Add a trusted Workload Authorization Grant (WAG) issuer */
+		post: {
+			parameters: {
+				query?: never;
+				path?: never;
+			};
+			requestBody: {
+				content: { "application/json": {
+					name: string;
+					issuer: string;
+					jwksUri?: string;
+					requiredClaims: ({
+						key: string;
+						value: string;
+					})[];
+					scopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						issuer: {
+							id: string;
+							name: string;
+							issuer: string;
+							jwksUri: string | null;
+							requiredClaims: ({
+								key: string;
+								value: string;
+							})[];
+							scopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
+							disabledAt: number | null;
+							lastUsedAt: number | null;
+							/** Epoch milliseconds */
+							createdAt: number;
+							/** Epoch milliseconds */
+							updatedAt: number;
+						};
+						/** The call to make next, or what to do with the result */
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+	};
+	"/api/v1/workload-issuers/{id}": {
+		/** Update, pause, or resume a trusted Workload Authorization Grant (WAG) issuer */
+		patch: {
+			parameters: {
+				query?: never;
+				path: {
+					id: string;
+				};
+			};
+			requestBody: {
+				content: { "application/json": {
+					name?: string;
+					jwksUri?: string | null;
+					requiredClaims?: ({
+						key: string;
+						value: string;
+					})[];
+					scopes?: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
+					enabled?: boolean;
+				} };
+			};
+			responses: {
+				200: {
+					content: { "application/json": {
+						issuer: {
+							id: string;
+							name: string;
+							issuer: string;
+							jwksUri: string | null;
+							requiredClaims: ({
+								key: string;
+								value: string;
+							})[];
+							scopes: ("read" | "repos:write" | "panel:write" | "reviews:write" | "budget:write" | "agents:write" | "tasks:write" | "interrupts:answer" | "rules:write")[];
+							disabledAt: number | null;
+							lastUsedAt: number | null;
+							/** Epoch milliseconds */
+							createdAt: number;
+							/** Epoch milliseconds */
+							updatedAt: number;
+						};
+						/** The call to make next, or what to do with the result */
+						nextAction: string;
+					} };
+				};
+				default: {
+					content: { "application/json": {
+						/** What went wrong, safe to show the caller */
+						error: string;
+						code: "invalid_input" | "unauthorized" | "forbidden" | "missing_scope" | "not_found" | "rate_limited" | "precondition" | "internal";
+						/** The scope the token lacks, for missing_scope */
+						scope?: string;
+						/** Seconds to wait, for rate_limited */
+						retryAfter?: number;
+						/** The call that would succeed instead */
+						nextAction?: string;
+						/** A refusal's stable reason, such as credits_required or provider_key_missing */
+						reason?: string;
+						/** Set when a multi-field update was refused whole: nothing changed */
+						applied?: false;
+						/** The fields a refused update named, none of which changed */
+						fields?: (string)[];
+					} };
+				};
+			};
+		};
+		/** Remove a trusted Workload Authorization Grant (WAG) issuer and revoke its agents */
+		delete: {
+			parameters: {
+				query?: never;
+				path: {
+					id: string;
+				};
+			};
+			requestBody?: never;
+			responses: {
+				200: {
+					content: { "application/json": {
+						removed: true;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
 					} };
@@ -14904,8 +24988,8 @@ export interface paths {
 						issuer: string;
 						/** Where Claude exchanges the assertion */
 						tokenEndpoint: string;
-						/** ISO time of the last change; null if never set */
-						updatedAt: string | null;
+						/** The last change; absent if never set */
+						updatedAt?: number;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
 					} };
@@ -14960,8 +25044,8 @@ export interface paths {
 						issuer: string;
 						/** Where Claude exchanges the assertion */
 						tokenEndpoint: string;
-						/** ISO time of the last change; null if never set */
-						updatedAt: string | null;
+						/** The last change; absent if never set */
+						updatedAt?: number;
 						/** The call to make next, or what to do with the result */
 						nextAction: string;
 					} };

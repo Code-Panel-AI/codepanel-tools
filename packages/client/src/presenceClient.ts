@@ -3,8 +3,8 @@
  * heartbeat and its list_peers and report_activity tools. Kept beside
  * client.ts rather than in it, on the same request.
  */
-import type { PresenceView } from "./apiTypes";
-import type { CodePanelClient } from "./client";
+import type { FleetLive, PresenceView, ProjectActivity } from "./apiTypes";
+import { type CodePanelClient, CodePanelError } from "./client";
 
 export interface HeartbeatArgs {
 	repo: string;
@@ -25,7 +25,28 @@ export interface ListPeersArgs {
 	filesPerPeer?: number;
 }
 
+export async function listProjects(c: CodePanelClient) {
+	try {
+		return await c.request<ProjectActivity>("GET", "/fleet/projects", {});
+	} catch (error) {
+		if (error instanceof CodePanelError && error.status === 404)
+			throw new Error("This server cannot list project activity. Update the server and retry.", {
+				cause: error,
+			});
+		throw error;
+	}
+}
 export const sendHeartbeat = (c: CodePanelClient, args: HeartbeatArgs) =>
 	c.request<PresenceView>("POST", "/presence", { ...args });
 export const listPeers = (c: CodePanelClient, args: ListPeersArgs) =>
 	c.request<PresenceView>("GET", "/presence", { ...args });
+export async function listLiveAgents(
+	c: CodePanelClient,
+	repo?: string,
+	filters: { agent?: string; host?: string; search?: string } = {},
+) {
+	const live = await c.request<FleetLive>("GET", "/fleet/live", { repo, ...filters });
+	if ((filters.agent || filters.host || filters.search?.trim()) && !live.filtered)
+		throw new Error("This server cannot filter live agents. Update the server and retry.");
+	return live;
+}

@@ -68,6 +68,8 @@ export const AGENT_RECOVERY = recovery({
 
 export const CONNECTION_RECOVERY = recovery({
 	not_found: "Get a connection name from list_connections.",
+	forbidden:
+		"Send the account owner the nextAction link: a credential, an OAuth sign-in and widening a local program are done signed in, in the browser.",
 	precondition:
 		"Fix what the message names: a name of lower-case letters, digits and single dashes; an https url, or a command that does not reach the run's worktree, HOME or temp directory; each tool's 64-hex pin from codepanel connections add; agentIds from list_coding_agents; at most 50 connections.",
 });
@@ -88,7 +90,7 @@ export const PAUSE_RECOVERY = recovery({
 
 export const DAY_CAP_RECOVERY = recovery({
 	precondition:
-		"Pass usd above 0 and at most maxUsd from get_agent_day_cap, or null for the default.",
+		"Pass usd above 0 and at most maxUsd from settings (name day_cap), or null for the default.",
 });
 
 export const RULE_RECOVERY = recovery({
