@@ -5616,6 +5616,7 @@ export type InboxDismissed = {
 };
 
 export type Swarms = {
+	nextCursor: string | null;
 	swarms: {
 		status: string;
 		team: string;

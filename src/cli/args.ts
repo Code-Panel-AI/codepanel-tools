@@ -170,7 +170,7 @@ function parseCommand(positionals: string[], r: Reader): Command {
 		case "inbox":
 			return parseInbox(rest, r);
 		case "swarms":
-			return parseSwarms(rest);
+			return parseSwarms(rest, r);
 		case "cloud-swarm":
 			return parseCloudSwarm(rest, r);
 		case "agents":

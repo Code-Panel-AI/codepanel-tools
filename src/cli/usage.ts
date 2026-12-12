@@ -134,7 +134,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel inbox [--wait [--known <keys>] [--timeout <secs>]]
   codepanel inbox answer allow|deny <runId:interruptId...> [--agent name]
   codepanel inbox dismiss <runId> [--undo]
-  codepanel swarms
+  codepanel swarms [--repo owner/name] [--state all|live|ended] [--search words] [--limit n] [--cursor c]
   codepanel cloud-swarm [list] [--limit <n>]
   codepanel cloud-swarm get <swarmId>
   codepanel cloud-swarm start --title <t> --prompt <p> <id=input...> [--worker-provider p] [--worker-model m] [--coordinator-provider p] [--coordinator-model m] [--concurrency n] [--max-usd usd]
@@ -292,7 +292,7 @@ or stopped task again; task bulk stops or retries many tasks in one call. task r
 runners (Claude Code, Codex) ends a task it worked: it is recorded as a run, and task.ended goes to the event endpoints.
 events manages where signed events go (task.ended, run.ended, review.completed, gate.changed, inbox.item_created);
 events add prints the endpoint's signing secret once. Reads need read; changes need repos:write.
-swarms prints each team run, live first: its team, title, subtasks merged, running and failed, and spend against the team's cap.
+swarms searches team, title and repository before paging (12 by default, up to 100). Live runs first: its team, title, subtasks merged, running and failed, and spend against the team's cap.
 inbox prints what waits on you across every run, most blocking first, with each item's targets and the call that
 settles it, then a stats line; inbox --wait blocks until something new waits (pass the --known line it prints back to skip
 what you already left for later); inbox answer allows or denies many interrupts at once (interrupts:answer); inbox dismiss takes an ended

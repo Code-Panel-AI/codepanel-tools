@@ -10913,7 +10913,13 @@ export interface paths {
 		/** The latest team runs, the ones still going first, with their subtasks' progress and spend against the team's cap */
 		get: {
 			parameters: {
-				query?: never;
+				query?: {
+					repo?: string;
+					state?: "all" | "live" | "ended";
+					search?: string;
+					limit?: string;
+					cursor?: string;
+				};
 				path?: never;
 			};
 			requestBody?: never;
@@ -10937,6 +10943,7 @@ export interface paths {
 							capUsd: number;
 							startedAt: number;
 						})[];
+						nextCursor: string | null;
 					} };
 				};
 				default: {
