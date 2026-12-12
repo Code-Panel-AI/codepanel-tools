@@ -227,7 +227,7 @@ export function executeSettings(command: SettingsCommand, client: CodePanelClien
 
 function creditsFirstLine(s: CreditsFirst): string {
 	const how = s.creditsFirst
-		? "reviews spend credits first, then your own keys"
+		? "reviews and agent calls try credits first, then your own keys"
 		: "your own keys first; credits only where you have none";
 	return `Credits first: ${s.creditsFirst ? "on" : "off"}${s.source === "default" ? " (default)" : ""}: ${how}`;
 }

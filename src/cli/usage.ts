@@ -247,7 +247,7 @@ as well as the account budget; --cap none leaves only the account budget.
 auto-reload prints credits auto-reload; on, off and set change it (--pack 25|50|100|250, --cap at least
 the pack) and print it before and after. While on, a balance below the threshold charges your saved card
 for the pack plus the purchase fee, up to the cap's worth of credits a month.
-credits-first prints whether reviews spend CodePanel credits before your own provider keys (default on);
+credits-first prints whether reviews and agent calls spend CodePanel credits before your own provider keys (default on);
 on, off and default change it. On, a reviewer runs on credits while the balance covers it, then on your key.
 repos switches prints the review switches a repository can set for itself (REVIEW_CACHEABLE_PROMPTS,
 REVIEW_REVIEWER_TOOLS, REVIEW_PRECISION_RULES, REVIEW_CHANGED_LINES, REVIEW_BASE_MERGE_SCOPE,

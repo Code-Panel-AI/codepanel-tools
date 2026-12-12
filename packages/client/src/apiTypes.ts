@@ -246,6 +246,7 @@ export type Panel = {
 
 export type Model = {
 	sampleCallUsd?: number;
+	agentPayment?: "credits_first" | "credits" | "own_key" | "gateway" | "unavailable";
 	inputUsdPerMTok: number | null;
 	outputUsdPerMTok: number | null;
 	typicalCallUsd: number | null;
@@ -2882,6 +2883,7 @@ export type RoutePreview = {
 	models: {
 		provider: string;
 		source: "credits" | "own_key" | "local";
+		agentPayment?: "credits_first" | "credits" | "own_key" | "gateway" | "unavailable";
 		modelId: string;
 		providerName: string;
 		modelName: string;
@@ -2917,6 +2919,7 @@ export type RoutePreview = {
 			| null;
 		provider: string;
 		source: "credits" | "own_key" | "local" | null;
+		agentPayment?: "credits_first" | "credits" | "own_key" | "gateway" | "unavailable";
 		role: "orchestrator" | "worker" | "tester" | "fixer" | "researcher";
 		modelId: string;
 		unavailable: string | null;

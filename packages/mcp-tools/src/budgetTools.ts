@@ -86,7 +86,7 @@ export const BUDGET_TOOLS = [
 		name: "get_credits_first",
 		title: "Get credits-first",
 		description:
-			"Whether reviews spend CodePanel credits before your own provider keys (creditsFirst; source default|set, default on). With it on, a reviewer whose provider has both your valid key and CodePanel's runs on credits while the balance covers its reservation, and on your own key once it does not; a model with no credits price always uses your key. Off, your own key always wins. get_review's payload.keys says which key paid for each reviewer.",
+			"Whether reviews and agent calls spend CodePanel credits before your own provider keys (creditsFirst; source default|set, default on). With it on, a reviewer whose provider has both your valid key and CodePanel's runs on credits while the balance covers its reservation, and on your own key once it does not; a model with no credits price always uses your key. Off, your own key always wins. get_review's payload.keys says which key paid for each reviewer.",
 		input: {},
 		writes: false,
 		run: (c) => c.getCreditsFirst(),
@@ -95,7 +95,7 @@ export const BUDGET_TOOLS = [
 		name: "set_credits_first",
 		title: "Set credits-first",
 		description:
-			"Turn credits-first on or off (enabled: true|false), or null for the default (on). Applies from the next review round; a round never switches keys mid-call. Needs the budget:write scope. Returns the setting before and after, as get_credits_first.",
+			"Turn credits-first on or off (enabled: true|false), or null for the default (on). Applies from the next review round or agent call. Needs the budget:write scope. Returns the setting before and after, as get_credits_first.",
 		input: { enabled: z.boolean().nullable() },
 		writes: true,
 		idempotent: true,
