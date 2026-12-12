@@ -201,7 +201,7 @@ export const ALL_TOOLS: ToolDef[] = [
 		name: "list_models",
 		title: "List models",
 		description:
-			"Pass lowCost true for affordable tool models sorted by sampleCallUsd (10k input, 1k output, up to $0.01 per call excluding compute). Use provider/id as delegate_task model for a focused test or docs fix. Models reachable via keys or credits, with prices and explicit tier rankings. Null prices mean cost unknown; spending limits refuse unpriced calls. Tier labels are recommendations, not model capabilities. Panel members can only use models listed here.",
+			"Pass lowCost true for affordable tool models sorted by sampleCallUsd (10k input, 1k output, up to $0.01 per call excluding compute). Use provider/id as delegate_task model for a focused test or docs fix. agentPayment previews agent billing before holds. credits_first may fall back to your key. Skip unavailable. source is discovery only. Null prices mean cost unknown; spending limits refuse unpriced calls. Tier labels are recommendations, not model capabilities. Panel members can only use models listed here.",
 		input: {
 			lowCost: z
 				.boolean()

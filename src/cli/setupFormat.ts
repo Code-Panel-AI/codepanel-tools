@@ -95,7 +95,10 @@ export function formatModels(models: Model[], lowCost = false): string {
 			return "No low-cost options confirmed. Check provider keys and credits or run codepanel models.";
 		return [
 			"USD per 10k input + 1k output tokens. A task can make many calls. Cloud time is separate.",
-			...priced.map((m) => `${m.provider}/${m.id}  $${m.sampleCallUsd?.toFixed(6)}  ${m.source}`),
+			...priced.map(
+				(m) =>
+					`${m.provider}/${m.id}  $${m.sampleCallUsd?.toFixed(6)}  ${m.agentPayment ?? m.source}`,
+			),
 			"Pass --model provider/id to codepanel task delegate for a focused test, docs edit or investigation.",
 		].join("\n");
 	}
@@ -104,7 +107,7 @@ export function formatModels(models: Model[], lowCost = false): string {
 	return models
 		.map(
 			(m) =>
-				`${m.provider}  ${m.id}${m.displayName ? `  (${m.displayName})` : ""}${m.inputUsdPerMTok !== null ? "" : "  WARNING: cost unknown; spending limits block this model"}`,
+				`${m.provider}  ${m.id}${m.displayName ? `  (${m.displayName})` : ""}${m.inputUsdPerMTok !== null ? "" : "  WARNING: cost unknown; spending limits block this model"}${m.agentPayment ? `  agent: ${m.agentPayment}` : ""}`,
 		)
 		.join("\n");
 }
