@@ -29,6 +29,7 @@ import {
 	wakeLocalRunner,
 } from "@codepanel/client/localRunner";
 import { formatSpend } from "@codepanel/client/money";
+import { REPLY_MAX_CHARS } from "@codepanel/client/sessionLiterals";
 import { type WaitRunResult, waitForRun } from "@codepanel/client/waitRun";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
@@ -142,6 +143,10 @@ export function parseRun(positionals: string[], r: FlagReader): RunCommand {
 		if (answer === "reply") {
 			const text = words.join(" ").trim();
 			if (text === "") throw new UsageError("expected the reply's text after reply");
+			if (text.length > REPLY_MAX_CHARS)
+				throw new UsageError(
+					`Shorten the reply to ${REPLY_MAX_CHARS} characters or fewer and retry.`,
+				);
 			return { kind: "run.answer", runId, interruptId, answer, text, agent };
 		}
 		noExtra(words);

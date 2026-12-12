@@ -79,6 +79,17 @@ bun run codepanel -- login
 - CLI: [codepanel.ai/docs/cli](https://codepanel.ai/docs/cli)
 - Local MCP server (`bun src/mcp/server.ts`): [codepanel.ai/docs/mcp-server](https://codepanel.ai/docs/mcp-server)
 
+### Inbox and Tickets
+
+Use `codepanel inbox --repo owner/name` for requests waiting on you.
+Use `codepanel tickets --repo owner/name --search "retry policy"` to find
+a question or decision. Pass the same filters with `--cursor` for the next page.
+
+In the local MCP server’s `all` and `hosted` profiles, use `open_ticket` to ask
+a question, `list_tickets` to find it and `wait_for_ticket` to wait for an answer.
+Use `answer_ticket` to respond and `answer_interrupt` for a running agent’s
+direct question. Replies over 4,000 characters are refused in full.
+
 ## Contributing
 
 This repository is exported from CodePanel's private repository, which the

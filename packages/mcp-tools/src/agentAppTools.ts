@@ -23,6 +23,7 @@ import type { ToolDef } from "./define";
 import { DELEGATE_TOOLS } from "./delegateTool";
 import { ENVIRONMENT_TOOLS } from "./environmentTools";
 import { FLEET_TOOLS } from "./fleetTools";
+import { TICKET_TOOLS } from "./ticketTools";
 import { INBOX_TOOLS } from "./inboxTools";
 import { LOCAL_MODEL_TOOLS } from "./localModelTools";
 import { MODEL_GATEWAY_TOOLS } from "./modelGatewayTools";
@@ -42,6 +43,7 @@ export const AGENT_APP_TOOLS: ToolDef[] = [
 	...AUTOPILOT_RUN_TOOLS,
 	...DELEGATE_TOOLS,
 	...INBOX_TOOLS,
+	...TICKET_TOOLS,
 	...FLEET_TOOLS,
 	...AUTOPILOT_PAUSE_TOOLS,
 	...PERMISSION_RULE_TOOLS,

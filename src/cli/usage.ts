@@ -88,6 +88,8 @@ other than codepanel.ai; the environment takes precedence.
   codepanel run switch <runId> --cheaper [--reason text]
   codepanel run recover <runId> raise <usd>
   codepanel run recover <runId> cheaper
+  codepanel tickets [--repo owner/name] [--search words] [--assignee person|agents] [--state open|closed] [--kind kind] [--cursor token] [--limit 1-100]
+  codepanel inbox [--repo owner/name] [--search text] [--item <id>] [--cursor <nextCursor>]
   codepanel inbox [--wait [--known <keys>] [--timeout <secs>]]
   codepanel inbox answer allow|deny <runId:interruptId...> [--agent name]
   codepanel inbox dismiss <runId> [--undo]

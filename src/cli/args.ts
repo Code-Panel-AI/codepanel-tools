@@ -18,7 +18,7 @@ import { parseAsk, parseFeedback } from "./feedbackArgs";
 import { parseSwarms } from "./fleetCommand";
 import { parseGateway } from "./gatewayCommand";
 import { parseHandoff } from "./handoffArgs";
-import { parseInbox } from "./inboxCommand";
+import { parseInbox, parseTickets } from "./inboxCommand";
 import { parseRepoCommand } from "./learningArgs";
 import { parseLocalModels } from "./localModelsCommand";
 import { parsePlan, parsePlans } from "./planCommand";
@@ -119,6 +119,8 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			return parseTasks(rest, r);
 		case "run":
 			return parseRun(rest, r);
+		case "tickets":
+			return parseTickets(rest, r);
 		case "inbox":
 			return parseInbox(rest, r);
 		case "swarms":

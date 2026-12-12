@@ -9,7 +9,7 @@
  * something new waits on you, as wait_for_inbox does.
  */
 
-import type { Inbox, InboxAnswered, InboxDismissed } from "@codepanel/client/apiTypes";
+import type { Inbox, InboxAnswered, InboxDismissed, TicketList } from "@codepanel/client/apiTypes";
 import type { CodePanelClient } from "@codepanel/client/client";
 import { wakeLocalRunner } from "@codepanel/client/localRunner";
 import { formatSpend } from "@codepanel/client/money";
@@ -17,6 +17,7 @@ import {
 	INBOX_KEY_LENGTH,
 	MAX_INBOX_WAIT_SECONDS,
 	MAX_KNOWN_KEYS,
+	readInbox,
 	type WaitInboxResult,
 	waitForInbox,
 } from "@codepanel/client/waitInbox";
@@ -26,7 +27,8 @@ import { UsageError } from "./usageError";
 type Target = { runId: string; interruptId: string };
 
 export type InboxCommand =
-	| { kind: "inbox" }
+	| { kind: "inbox"; cursor?: string; repo?: string; search?: string; item?: string }
+	| { kind: "inbox.tickets"; filters: Record<string, string> }
 	| { kind: "inbox.wait"; known: string[]; timeoutSeconds: number }
 	| { kind: "inbox.answer"; answer: "allow" | "deny"; targets: Target[]; agent?: string }
 	| { kind: "inbox.dismiss"; runId: string; undo: boolean };
@@ -36,11 +38,23 @@ interface FlagReader {
 	bool(name: string): boolean;
 }
 
+export function parseTickets(rest: string[], r: FlagReader): InboxCommand {
+	noExtra(rest);
+	const filters: Record<string, string> = { kind: "ticket" };
+	for (const name of ["assignee", "kind", "state", "repo", "search", "cursor", "limit"]) {
+		const value = r.flag(name);
+		if (value !== undefined) filters[name] = value;
+	}
+	return { kind: "inbox.tickets", filters };
+}
+
 const TARGET = /^([^:\s]+):([^:\s]+)$/;
 const MS = 1000;
 const DEFAULT_WAIT_SECONDS = 300;
 
 function parseWait(r: FlagReader): InboxCommand {
+	if (r.flag("cursor") !== undefined)
+		throw new UsageError("Use --cursor without --wait to read the next batch.");
 	const timeout = r.flag("timeout");
 	const seconds = timeout === undefined ? DEFAULT_WAIT_SECONDS : Number(timeout);
 	if (timeout !== undefined && (!/^[1-9]\d*$/.test(timeout) || seconds > MAX_INBOX_WAIT_SECONDS)) {
@@ -68,7 +82,16 @@ function targetOf(arg: string): Target {
 /** `positionals` are what follows `inbox`. */
 export function parseInbox(positionals: string[], r: FlagReader): InboxCommand {
 	const [verb, first, ...rest] = positionals;
-	if (verb === undefined) return r.bool("wait") ? parseWait(r) : { kind: "inbox" };
+	if (verb === undefined)
+		return r.bool("wait")
+			? parseWait(r)
+			: {
+					kind: "inbox",
+					cursor: r.flag("cursor"),
+					repo: r.flag("repo"),
+					search: r.flag("search"),
+					item: r.flag("item"),
+				};
 	if (verb === "answer") {
 		if (first !== "allow" && first !== "deny") throw new UsageError("expected allow or deny");
 		if (rest.length === 0) throw new UsageError("expected at least one runId:interruptId");
@@ -93,8 +116,15 @@ export async function executeInbox(
 	wake: () => Promise<boolean> = () => wakeLocalRunner(),
 ): Promise<unknown> {
 	switch (command.kind) {
+		case "inbox.tickets":
+			return client.request<TicketList>("GET", "/tickets/list", command.filters);
 		case "inbox":
-			return client.request<Inbox>("GET", "/inbox");
+			return readInbox(client, {
+				cursor: command.cursor,
+				repo: command.repo,
+				search: command.search,
+				item: command.item,
+			});
 		case "inbox.wait":
 			return waitForInbox(client, { known: command.known, timeoutMs: command.timeoutSeconds * MS });
 		case "inbox.answer": {
@@ -117,13 +147,24 @@ export async function executeInbox(
 
 type Item = Inbox["items"][number];
 
-function itemLines(item: Item): string[] {
+function itemLines(item: Item, includeId = true): string[] {
 	const targets = item.targets.map((t) =>
 		t.interruptId ? `${t.runId}:${t.interruptId}` : t.runId,
 	);
+	const subjectLine =
+		targets.length > 0
+			? `  targets ${targets.join(" ")}`
+			: item.subject?.artifactId
+				? `  artifact ${item.subject.artifactId}${item.subject.repo ? ` (${item.subject.repo})` : ""}`
+				: `  targets `;
 	return [
-		`${item.kind} (blocks ${item.blocks}): ${item.summary}`,
-		`  targets ${targets.join(" ")}`,
+		`${item.kind} (blocks ${item.blocks}): ${item.summary}${includeId ? ` [${item.id}]` : ""}`,
+		...(item.deadlineAt
+			? [
+					`  ${item.blocks > 1 ? "first deadline" : "deadline"} ${new Date(item.deadlineAt).toISOString()}`,
+				]
+			: []),
+		subjectLine,
 		`  next: ${item.nextAction}`,
 	];
 }
@@ -143,7 +184,7 @@ function waitLines(w: WaitInboxResult): string[] {
 			? `${w.fresh.length} new of ${w.waiting} waiting on you.`
 			: `Nothing new after ${Math.round(w.waitedMs / MS)}s; ${w.waiting} waiting on you. Run it again to keep waiting.`;
 	const fresh = w.fresh.flatMap((item) => {
-		const [first, ...rest] = itemLines(item);
+		const [first, ...rest] = itemLines(item, false);
 		return [`[${item.key}] ${first}`, ...rest];
 	});
 	const cut = w.cut
@@ -159,11 +200,37 @@ export function formatInbox(command: InboxCommand, result: unknown): string {
 	switch (command.kind) {
 		case "inbox.wait":
 			return waitLines(result as WaitInboxResult).join("\n");
+		case "inbox.tickets": {
+			const { tickets, nextCursor } = result as TicketList;
+			if (!tickets.length) return "No matching tickets.";
+			const rows = tickets.map((t) =>
+				[t.id, t.state, t.assignee, t.repo, t.question].filter(Boolean).join(" · "),
+			);
+			if (nextCursor) rows.push(`More tickets with the same filters and --cursor ${nextCursor}`);
+			return rows.join("\n");
+		}
 		case "inbox": {
 			const inbox = result as Inbox;
-			const items = inbox.items.flatMap(itemLines);
-			const empty = items.length === 0 ? ["Nothing waits on you."] : [];
-			const cut = inbox.cut ? ["More wait than one read holds: settle these and read again."] : [];
+			const items = inbox.items.flatMap((item) => itemLines(item));
+			const filtered = command.cursor || command.item || command.repo || command.search;
+			const empty =
+				items.length === 0
+					? [
+							filtered || inbox.cut
+								? "No matching requests in this batch."
+								: "Nothing waits on you.",
+						]
+					: [];
+			const cut = inbox.cut
+				? [
+						inbox.totals
+							? `Showing ${inbox.items.length} of ${inbox.totals.waiting} items. Some requests are outside this batch.`
+							: "More requests may match.",
+						inbox.nextCursor
+							? `Next batch with the same filters: --cursor ${inbox.nextCursor}`
+							: "Narrow with --repo, --search or --item.",
+					]
+				: [];
 			return [...items, ...empty, ...cut, statsLine(inbox)].join("\n");
 		}
 		case "inbox.answer": {
