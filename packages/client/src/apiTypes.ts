@@ -428,6 +428,7 @@ export type KeyStatus = {
 	lastValidatedAt: number | null;
 	lastError: string | null;
 	modelCount: number;
+	creditCatalog?: { models: number; lowCost: number };
 	consoleUrl: string;
 	fallback: {
 		fallbackError: string | null;
@@ -437,7 +438,10 @@ export type KeyStatus = {
 		fallbackEnabled: boolean;
 		fallbackConfigured: boolean;
 	} | null;
-	health: { at: number | null; status: "rate_limited" | "valid" | "invalid" | "expired" } | null;
+	health: {
+		at: number | null;
+		status: "rate_limited" | "valid" | "invalid" | "expired" | "no_credits";
+	} | null;
 	platform: { at: number | null; status: "rate_limited" | "valid" | "invalid" | "expired" } | null;
 };
 

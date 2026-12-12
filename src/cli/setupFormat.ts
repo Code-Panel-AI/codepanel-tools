@@ -120,6 +120,7 @@ export function formatRoles(roles: RoleSummary[]): string {
 
 /** A key's health in a word: what real calls found as well as its last test. */
 const HEALTH_WORD: Record<NonNullable<KeyStatus["health"]>["status"], string> = {
+	no_credits: "OUT OF CREDITS",
 	valid: "ok",
 	invalid: "INVALID",
 	expired: "EXPIRED",
@@ -137,8 +138,12 @@ export function formatKeys(keys: KeyStatus[]): string {
 	return keys
 		.map((k) => {
 			const platform = k.platform ? `  · CodePanel's key ${HEALTH_WORD[k.platform.status]}` : "";
+			const credit = k.creditCatalog;
+			const catalog = credit?.models
+				? `  · Credit catalog: ${credit.models} models (${credit.lowCost} low cost)`
+				: "";
 			const error = k.lastError ? `  — ${k.lastError}` : "";
-			return `${k.name.padEnd(14)} ${keyState(k)}${platform}${error}`;
+			return `${k.name.padEnd(14)} ${keyState(k)}${platform}${catalog}${error}`;
 		})
 		.join("\n");
 }

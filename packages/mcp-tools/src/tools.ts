@@ -304,7 +304,7 @@ export const ALL_TOOLS: ToolDef[] = [
 		name: "get_key_status",
 		title: "Get provider key status",
 		description:
-			"Which AI providers have a working API key. Keys themselves are never shown; add or fix them in CodePanel Settings → Provider keys. Each row's health is your own key's latest refusal class; platform is CodePanel's own key for the provider (credits): when its status is invalid or expired, reviews and disputes run on your own key and get_review's payload.keys names it with creditsSkipped platform_key. CodePanel's operators replace that key; it is not yours to fix.",
+			"Which AI providers have a working API key. creditCatalog counts listed credit models and lowCost tool models before account eligibility. Use list_models with lowCost true for usable choices. Keys themselves are never shown; add or fix them in CodePanel Settings → Provider keys. Each row's health is your own key's latest refusal class; platform is CodePanel's own key for the provider (credits): when its status is invalid or expired, reviews and disputes run on your own key and get_review's payload.keys names it with creditsSkipped platform_key. CodePanel's operators replace that key; it is not yours to fix.",
 		input: {},
 		writes: false,
 		run: (c) => c.keyStatus(),
