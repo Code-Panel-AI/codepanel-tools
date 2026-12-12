@@ -435,6 +435,10 @@ export class CodePanelClient {
 		this.fetchImpl = config.fetch ?? fetch;
 	}
 
+	get siteOrigin(): string {
+		return new URL(this.config.url).origin;
+	}
+
 	/** The same client with `signal` also cancelling its requests. */
 	withSignal(signal: AbortSignal): CodePanelClient {
 		return new CodePanelClient(
