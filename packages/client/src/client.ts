@@ -713,8 +713,12 @@ export class CodePanelClient {
 		this.request<RoundsResult>("POST", "/reviews/rounds", args);
 	getReview = (repo: string, pr: number) =>
 		this.request<ReviewSnapshot>("GET", "/review", { repo, pr });
-	getReviewStatus = (repo: string, pr: number) =>
-		this.request<ReviewStatus>("GET", "/reviews/status", { repo, pr });
+	getReviewStatus = (repo: string, pr: number, currentHead = false) =>
+		this.request<ReviewStatus>("GET", "/reviews/status", {
+			repo,
+			pr,
+			...(currentHead ? { currentHead: "true" } : {}),
+		});
 	listRounds = (args: { repo?: string; status?: "active" | "completed" | "all"; limit?: number }) =>
 		this.request<RoundSummary[]>("GET", "/rounds", args);
 	getRound = (id: string, opts: { outputs?: boolean } = {}) =>

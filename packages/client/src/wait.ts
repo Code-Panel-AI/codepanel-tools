@@ -94,9 +94,8 @@ export interface WaitOptions {
 	/** Ignore this session: the review that was latest before a trigger. */
 	ignoreSessionId?: string | null;
 	/**
-	 * Wait for a review of this commit (a full or abbreviated sha). Without it
-	 * the latest finished review counts, which right after a push can still be
-	 * the previous commit's.
+	 * Wait for a review of this commit (a full or abbreviated sha). Otherwise plain waits verify
+	 * the PR head once through the status route and require an explicit SHA if unavailable.
 	 */
 	headSha?: string;
 	/** Give up on a review ever appearing after this long. */
@@ -155,6 +154,7 @@ interface Progress {
 	verdict: Verdict | null;
 	delay: number;
 	failures: number;
+	headFailures: number;
 }
 
 /** One poll. A transient failure (network, 5xx, 429) is absorbed up to a limit; anything else throws. */
@@ -163,9 +163,10 @@ async function pollOnce(
 	target: { repo: string; pr: number },
 	progress: Progress,
 	signal?: AbortSignal,
+	currentHead = false,
 ): Promise<ReviewStatus | null> {
 	try {
-		const status = await client.getReviewStatus(target.repo, target.pr);
+		const status = await client.getReviewStatus(target.repo, target.pr, currentHead);
 		progress.failures = 0;
 		return status;
 	} catch (error) {
@@ -174,6 +175,26 @@ async function pollOnce(
 		if (!isTransient(error) || ++progress.failures > MAX_TRANSIENT_FAILURES) throw error;
 		return null;
 	}
+}
+
+async function pollHead(w: Wait): Promise<ReviewStatus | null> {
+	const { client, target, progress, options, memory, started } = w;
+	const verify = options.headSha === undefined && options.ignoreSessionId === undefined;
+	const status = await pollOnce(client, target, progress, options.signal, verify);
+	if (verify && status) {
+		const headSha = status.currentHeadSha;
+		if (!headSha) {
+			progress.last = status;
+			progress.headFailures =
+				headSha === null ? progress.headFailures + 1 : MAX_TRANSIENT_FAILURES + 1;
+			return null;
+		}
+		progress.headFailures = 0;
+		w.options = { ...options, headSha };
+		w.key = absenceKey(target, headSha);
+		progress.graceFrom = memory.since(w.key, started) ?? started;
+	}
+	return status;
 }
 
 interface Wait {
@@ -261,6 +282,11 @@ function timeoutResult(w: Wait): WaitResult {
 	const { progress, options } = w;
 	const waited = w.now() - w.started;
 	const last = progress.last;
+	if (progress.headFailures) {
+		const message =
+			"Cannot verify the current PR commit. Pass the pushed commit with --sha in the CLI or headSha in MCP.";
+		return { status: "timeout", waitedMs: waited, session: last, running: false, message };
+	}
 	const running = progress.queuedBehind || progress.verdict === "waiting";
 	const message =
 		last && !running
@@ -289,6 +315,7 @@ export async function waitForReview(
 		verdict: null,
 		delay: INITIAL_DELAY_MS,
 		failures: 0,
+		headFailures: 0,
 	};
 	const w: Wait = {
 		client,
@@ -305,7 +332,7 @@ export async function waitForReview(
 	for (;;) {
 		if (options.signal?.aborted) return { status: "aborted", waitedMs: now() - started };
 
-		const status = await pollOnce(client, target, progress, options.signal);
+		const status = await pollHead(w);
 		if (!status && options.signal?.aborted) return { status: "aborted", waitedMs: now() - started };
 		if (status) {
 			const result = await observe(w, status);
@@ -315,7 +342,7 @@ export async function waitForReview(
 		}
 
 		const remaining = timeoutMs - (now() - started);
-		if (remaining <= 0) return timeoutResult(w);
+		if (remaining <= 0 || progress.headFailures > MAX_TRANSIENT_FAILURES) return timeoutResult(w);
 		await sleep(Math.min(progress.delay, remaining), options.signal);
 	}
 }

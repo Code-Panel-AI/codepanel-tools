@@ -19148,6 +19148,8 @@ export interface paths {
 			responses: {
 				200: {
 					content: { "application/json": {
+						/** Current GitHub commit when currentHead=true, for the first wait poll */
+						currentHeadSha?: string | null;
 						found: boolean;
 						sessionId: string | null;
 						status: string | null;

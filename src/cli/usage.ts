@@ -49,7 +49,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel panel set [--panel <id>] [--name n] [--budget <usd>|none]
   codepanel keys
   codepanel notifications
-  codepanel review <owner/name#123> [--trigger [--traceparent <tp>]] [--panel <id>] [--wait [--timeout <secs>] [--sha <commit>]]
+  codepanel review <owner/name#123> [--status-only | --detail] [--trigger [--traceparent <tp>]] [--panel <id>] [--wait [--timeout <secs>] [--sha <commit>]]
   codepanel request <request-id> [--wait [--timeout <secs>]] | <owner/name#123>
   codepanel review --local [owner/name] [--paths a,b]
   codepanel review --local --submit <file|-> [owner/name#123] [--sha <head-sha>] [--agent name]
@@ -240,7 +240,7 @@ the restore command that undoes it.
 agent rates or asks, so its ratings are counted as an agent's (an agent's down rating with a reason
 disputes the finding). Name the harness, e.g. claude-code; a Claude model id is read as claude-code
 and kept as the model. ask waits for the answer (default 3 minutes). handoff gives the next review the author
-agent's note: what it changed, tested, is unsure of and left out on purpose. --wait blocks until the latest review finishes, then prints it (exit 4 if the merge gate still blocks, 3 if --timeout passes first, 5 if CodePanel refused to review the commit).
+agent's note: what it changed, tested, is unsure of and left out on purpose. --wait pins the current GitHub commit unless --sha is supplied, waits for its review, then prints it (exit 4 if the merge gate still blocks, 3 if --timeout passes first, 5 if CodePanel refused to review the commit).
 request prints where a request for a review stands (state, reason, next action); review --trigger prints its id.
 After a push, add --sha <commit> so an older commit's finished review is not taken for the new one.
 findings reopen undoes a dismissal, or the decision to keep a re-reported finding closed, dismissed or

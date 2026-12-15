@@ -14,7 +14,10 @@ const MIN_SHA_PREFIX = 7;
 
 export function shaMatches(reviewed: string | null, wanted: string): boolean {
 	if (!reviewed || Math.min(reviewed.length, wanted.length) < MIN_SHA_PREFIX) return false;
-	return reviewed.startsWith(wanted) || wanted.startsWith(reviewed);
+	return (
+		reviewed.toLowerCase().startsWith(wanted.toLowerCase()) ||
+		wanted.toLowerCase().startsWith(reviewed.toLowerCase())
+	);
 }
 
 export type Verdict = "finished" | "waiting" | "other";
