@@ -114,7 +114,7 @@ function waitTool(targets: Record<WaitKind, ToolDef>): ToolDef {
 	return tool({
 		name: WAIT_TOOL,
 		title: "Wait",
-		description: `Block until what you are waiting for needs you, instead of polling. kind review (default): repo, pr and, after pushing, headSha; returns once the round and pending disputes reach a verdict, with the review and \`steer\`. requestId waits for one request from trigger_review. kind run: id is a run id; returns when it ends or an interrupt waits. kind task: id is a task id; returns its report when it ends or needs the owner. kind inbox: returns when something new waits on the owner. kind ticket: id is a ticket id from open_ticket; returns once a person answers it (ticket.answer) or it closes. One call blocks up to ${CALL_LIMIT}; a timeout means call again, passing back cursor when the result has one.`,
+		description: `Block until what you are waiting for needs you, instead of polling. kind review (default): repo and pr, optionally headSha to skip the automatic GitHub head check; returns once the round and pending disputes reach a verdict, with the review and \`steer\`. requestId waits for one request from trigger_review. kind run: id is a run id; returns when it ends or an interrupt waits. kind task: id is a task id; returns its report when it ends or needs the owner. kind inbox: returns when something new waits on the owner. kind ticket: id is a ticket id from open_ticket; returns once a person answers it (ticket.answer) or it closes. One call blocks up to ${CALL_LIMIT}; a timeout means call again, passing back cursor when the result has one.`,
 		input: {
 			kind: z.enum(KINDS).optional().describe("What to wait for; default review"),
 			repo: repo.optional().describe("review: the repository as owner/name"),

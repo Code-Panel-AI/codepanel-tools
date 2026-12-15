@@ -15,6 +15,8 @@ export type ReviewCommand =
 			trigger: boolean;
 			panelId?: string;
 			wait: boolean;
+			detail?: boolean;
+			statusOnly?: boolean;
 			timeoutSeconds?: number;
 			sha?: string;
 			/** Overrides $TRACEPARENT for the review this triggers. */
@@ -47,7 +49,16 @@ export type ReviewCommand =
 	| { kind: "rounds"; repo: string; pr: number; rounds: string };
 
 /** Flags of a panel review that a local brief has no use for. */
-const NOT_LOCAL = ["trigger", "wait", "panel", "timeout", "sha", "traceparent"];
+const NOT_LOCAL = [
+	"trigger",
+	"wait",
+	"status-only",
+	"detail",
+	"panel",
+	"timeout",
+	"sha",
+	"traceparent",
+];
 
 /** `review --local --submit <file|-> [owner/name[#123]] [--sha s] [--agent a]`: send its result. */
 function parseLocalSubmit(source: string, positionals: string[], r: Reader): LocalSubmitCommand {
@@ -100,6 +111,12 @@ export function parseReview(positionals: string[], r: Reader): ReviewCommand {
 	noExtra(rest);
 	const wait = r.bool("wait");
 	const trigger = r.bool("trigger");
+	const detail = r.bool("detail");
+	const statusOnly = r.bool("status-only");
+	if (statusOnly && (wait || trigger || detail))
+		throw new UsageError(
+			"--status-only is a separate read. Leave out --wait, --trigger and --detail.",
+		);
 	const panelId = r.flag("panel");
 	if (panelId !== undefined && !trigger) throw new UsageError("--panel only goes with --trigger");
 	const timeout = r.flag("timeout");
@@ -122,6 +139,8 @@ export function parseReview(positionals: string[], r: Reader): ReviewCommand {
 		repo,
 		pr,
 		trigger,
+		detail,
+		statusOnly,
 		panelId,
 		wait,
 		timeoutSeconds: timeout === undefined ? undefined : Number.parseInt(timeout, 10),

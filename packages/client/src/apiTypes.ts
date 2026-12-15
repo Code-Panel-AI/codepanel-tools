@@ -997,6 +997,7 @@ export type ReviewSnapshot = {
 };
 
 export type ReviewStatus = {
+	currentHeadSha?: string | null;
 	/** A review CodePanel received and has not started; a server before it omits it. */
 	queued?: QueuedReview | null | undefined;
 	status:

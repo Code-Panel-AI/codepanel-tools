@@ -149,7 +149,7 @@ export const WAIT_TOOLS = [
 				.regex(/^[0-9a-f]{7,40}$/i)
 				.optional()
 				.describe(
-					"After pushing, the commit to wait for (git rev-parse HEAD). Without it, the latest finished review counts.",
+					"After pushing, the commit to wait for (git rev-parse HEAD). Otherwise verify the PR head once on GitHub.",
 				),
 			requestId: z
 				.uuid()

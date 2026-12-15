@@ -65,6 +65,7 @@ import {
 	type ExecuteOptions,
 	executeReview,
 	formatReview,
+	formatStatus,
 	formatTrigger,
 	formatWait,
 } from "./reviewCommand";
@@ -372,10 +373,12 @@ export function format(command: Command, result: unknown): string {
 		case "notifications":
 			return formatNotifications(result as Notifications);
 		case "review":
-			if (command.wait) return formatWait(result as WaitResult);
+			if (command.statusOnly)
+				return formatStatus(result as Awaited<ReturnType<CodePanelClient["getReviewStatus"]>>);
+			if (command.wait) return formatWait(result as WaitResult, command.detail);
 			return command.trigger
 				? formatTrigger(command.repo, command.pr, result as TriggerResult)
-				: formatReview(result as ReviewSnapshot);
+				: formatReview(result as ReviewSnapshot, command.detail);
 		case "review.local":
 			return formatLocalReview(result as LocalBrief);
 		case "review.local.submit":

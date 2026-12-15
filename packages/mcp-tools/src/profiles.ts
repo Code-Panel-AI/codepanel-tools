@@ -8,6 +8,7 @@
  */
 import type { ToolDef } from "./define";
 import { HOSTED_TOOL_NAMES } from "./hosted";
+import { toolHelp } from "./toolHelp";
 import { ALL_TOOLS } from "./tools";
 
 export const MCP_PROFILES = ["review", "setup", "hosted", "all"] as const;
@@ -18,7 +19,9 @@ export const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
 
 export const MCP_PROFILE_ENV = "CODEPANEL_MCP_PROFILE";
 
-/** The focused PR review loop: read, wait, rate/dispute, ask, handoff, local brief, presence, feedback. */
+/** Clients that support deferred discovery need only the core loop on every turn. */
+export const CORE_REVIEW_TOOLS = new Set(["get_review", "wait", "rate_finding", "tool_help"]);
+
 export const REVIEW_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"get_review",
 	"list_reviews",
@@ -140,5 +143,6 @@ export function toolsForProfile(
 ): ToolDef[] {
 	if (profile === "all") return [...all];
 	const allow = PROFILE_TOOLS[profile];
-	return all.filter((def) => allow.has(def.name));
+	const selected = all.filter((def) => allow.has(def.name) && def.name !== "tool_help");
+	return all.some((def) => def.name === "tool_help") ? [...selected, toolHelp(selected)] : selected;
 }

@@ -17,6 +17,7 @@ const BOOLEAN_FLAGS = new Set([
 	"all",
 	"help",
 	"wait",
+	"status-only",
 	"local",
 	"detail",
 	"default",
