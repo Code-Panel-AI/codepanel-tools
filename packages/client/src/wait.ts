@@ -35,6 +35,8 @@ const MAX_DELAY_MS = 15_000;
 const BACKOFF_FACTOR = 1.5;
 /** Consecutive failed polls (network, 5xx, 429) tolerated before giving up. */
 export const MAX_TRANSIENT_FAILURES = 5;
+// A missing field can also mean an older server. Limit the extra GitHub reads.
+const MAX_HEAD_RETRIES = 2;
 const SERVER_ERROR = 500;
 const SHORT_SHA = 7;
 const TOO_MANY_REQUESTS = 429;
@@ -185,8 +187,7 @@ async function pollHead(w: Wait): Promise<ReviewStatus | null> {
 		const headSha = status.currentHeadSha;
 		if (!headSha) {
 			progress.last = status;
-			progress.headFailures =
-				headSha === null ? progress.headFailures + 1 : MAX_TRANSIENT_FAILURES + 1;
+			progress.headFailures++;
 			return null;
 		}
 		progress.headFailures = 0;
@@ -342,7 +343,7 @@ export async function waitForReview(
 		}
 
 		const remaining = timeoutMs - (now() - started);
-		if (remaining <= 0 || progress.headFailures > MAX_TRANSIENT_FAILURES) return timeoutResult(w);
+		if (remaining <= 0 || progress.headFailures > MAX_HEAD_RETRIES) return timeoutResult(w);
 		await sleep(Math.min(progress.delay, remaining), options.signal);
 	}
 }

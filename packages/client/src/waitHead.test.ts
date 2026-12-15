@@ -17,7 +17,7 @@ test("a finished round from before delivery of the push never answers a current-
 					return Response.json({ found: true, lastReviewedSha: pushed });
 				const live = url.searchParams.get("currentHead") === "true";
 				polls.push(live);
-				const sha = polls.length <= 2 ? previous : pushed;
+				const sha = polls.length <= 3 ? previous : pushed;
 				return Response.json({
 					found: true,
 					finished: true,
@@ -26,7 +26,7 @@ test("a finished round from before delivery of the push never answers a current-
 					headSha: sha,
 					lastReviewedSha: sha,
 					sessionHeadSha: sha,
-					currentHeadSha: polls.length === 1 ? null : live ? pushed : undefined,
+					currentHeadSha: polls.length === 1 ? null : live && polls.length > 2 ? pushed : undefined,
 					disputes: { pending: 0 },
 				});
 			},
@@ -36,7 +36,7 @@ test("a finished round from before delivery of the push never answers a current-
 	const target = { repo: "org/app", pr: 1 };
 	const result = await waitForReview(client, target, { sleep: async () => {} });
 	expect(result).toMatchObject({ status: "finished", sessionId: pushed });
-	expect(polls).toEqual([true, true, false]);
+	expect(polls).toEqual([true, true, true, false]);
 	const pinned = await waitForReview(client, target, { headSha: pushed, timeoutMs: 0 });
 	expect(pinned).toMatchObject({ status: "finished", sessionId: pushed });
 	expect(polls.at(-1)).toBe(false);
