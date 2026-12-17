@@ -294,8 +294,15 @@ function budgetLines(s: BudgetState): string[] {
 	const status = (st: string) => (s.enforced ? `[${st}]` : `[${st}, not enforced]`);
 	const lines = [
 		`${s.month}${s.enforced ? "" : " (not enforced yet)"}`,
-		`Account budget: ${usd(a.limitUsd)} (${a.source === "none" ? "no limit set" : a.source}); spent ${usd(a.spentUsd)}, held ${usd(a.heldUsd)}, left ${usd(a.remainingUsd)} ${status(a.status)}`,
+		`Account budget (review limits): ${usd(a.limitUsd)} (${a.source === "none" ? "no limit set" : a.source}); spent ${usd(a.spentUsd)}, held ${usd(a.heldUsd)}, left ${usd(a.remainingUsd)} ${status(a.status)}`,
 	];
+	if (s.agentCalls) {
+		const { day, monthly } = s.agentCalls;
+		lines.push(
+			`Daily agent cap (${day.day} UTC, keys and credits): ${usd(day.capUsd)} cap, ${usd(day.usedUsd)} counted, ${usd(day.heldUsd)} held, ${usd(day.remainingUsd)} left`,
+			`Monthly budget for agent calls (own keys, including account holds): ${usd(monthly.heldUsd)} held, ${usd(monthly.remainingUsd)} left`,
+		);
+	}
 	const r = s.repo;
 	if (!r) return lines;
 	const cap = r.capUsd === null ? "no cap (account budget only)" : usd(r.capUsd);

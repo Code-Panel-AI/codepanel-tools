@@ -352,7 +352,7 @@ export async function waitForReview(
  * Trigger a review and wait for the new one. The session that was latest
  * before the trigger is ignored, so a review that finished earlier is not
  * mistaken for this one. If a round was already running, the triggered one is
- * queued behind it (`rerunRequested`, convex/reviews/lease.ts), so the wait covers both.
+ * queued behind it (`rerunRequested`), so the wait covers both.
  */
 export async function triggerAndWait(
 	client: WaitClient & Pick<CodePanelClient, "triggerReview">,

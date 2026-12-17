@@ -1,7 +1,7 @@
 /**
  * `codepanel handoff owner/name#123 --file handoff.md` (or `--text "…"`, or
  * `--file -` for stdin): the author agent's note for its pull request's next
- * review round. See convex/lib/handoff.ts.
+ * review round.
  */
 import { readSource } from "./input";
 import { UsageError } from "./usageError";

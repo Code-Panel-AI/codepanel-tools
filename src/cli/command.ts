@@ -86,6 +86,8 @@ export type Command =
 	| KnowledgeCommand
 	| PlanCommand
 	| PolicyCommand
+	| { kind: "sharing"; source?: string }
+	| { kind: "conversation"; source?: string }
 	| ArtifactsCommand
 	| LearningCommand
 	| QualityCommand

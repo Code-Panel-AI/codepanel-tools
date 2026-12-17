@@ -1,4 +1,4 @@
-/** GET /admin/quality (convex/admin/qualityPageValidators.ts). The CLI prints a summary. */
+/** GET /admin/quality. The CLI prints a summary. */
 import type { AdminReport } from "./adminClient";
 
 export interface AdminVerified {

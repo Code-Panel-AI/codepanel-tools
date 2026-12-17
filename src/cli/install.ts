@@ -2,6 +2,7 @@
 import { link, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { installBrowser, supportedBrowserPath } from "./installBrowser";
 
 // A standalone client reads explicit process settings and the saved login wherever it starts.
 export const STANDALONE_ARGS = [
@@ -20,7 +21,8 @@ export function clientBuildArgs(aot: boolean): string[] {
 		: ["build", "--compile", "--minify", ...STANDALONE_ARGS, ...BYTECODE_ARGS];
 }
 
-const usage = "bun run install:cli [--dir <directory>] [--with-mcp] [--replace] [--aot]";
+const usage =
+	"bun run install:cli [--dir <directory>] [--with-mcp] [--with-browser [--browser-runtime <dir>] [--browsers <dir>]] [--replace] [--aot]";
 const entries = {
 	codepanel: join(import.meta.dir, "codepanel.ts"),
 	"codepanel-mcp": join(import.meta.dir, "../mcp/server.ts"),
@@ -63,6 +65,9 @@ async function main() {
 		options: {
 			dir: { type: "string", default: "bin" },
 			"with-mcp": { type: "boolean" },
+			"with-browser": { type: "boolean" },
+			"browser-runtime": { type: "string" },
+			browsers: { type: "string" },
 			replace: { type: "boolean", default: false },
 			aot: { type: "boolean", default: false },
 			help: { type: "boolean" },
@@ -75,10 +80,24 @@ async function main() {
 	if (values.aot && !supportsAot()) {
 		throw new Error("This Bun does not offer native compilation. Omit --aot for bytecode.");
 	}
+	// Checked before anything installs, so a refused folder leaves nothing half done.
+	const chosen = (path: string | undefined, flag: string) =>
+		path === undefined ? undefined : supportedBrowserPath(resolve(path), flag);
+	const browserRuntime = chosen(values["browser-runtime"], "--browser-runtime");
+	const browsers = chosen(values.browsers, "--browsers");
 	const dir = resolve(values.dir);
 	await mkdir(dir, { recursive: true });
 	await install("codepanel", dir, values.replace, values.aot);
 	if (values["with-mcp"]) await install("codepanel-mcp", dir, values.replace, values.aot);
+	if (values["with-browser"]) {
+		const installed = await installBrowser({
+			binDir: dir,
+			runtime: browserRuntime,
+			browsers,
+			replace: values.replace,
+		});
+		process.stdout.write(`${JSON.stringify({ browser: installed })}\n`);
+	}
 }
 
 if (import.meta.main) {

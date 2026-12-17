@@ -1,3 +1,5 @@
+import { ARTIFACT_USAGE } from "./artifactUsage";
+
 /** The text `codepanel help` prints, kept apart from the parser. */
 export const USAGE = `codepanel — operate CodePanel from the terminal
 
@@ -66,11 +68,9 @@ other than codepanel.ai; the environment takes precedence.
   codepanel plan <planId>
   codepanel plan create <file|->
   codepanel plan step <planId> <S3> pending|in_progress|done|blocked|skipped [--reason r] [--evidence e] [--agent name]
-  codepanel artifacts [owner/name] [--status draft|in_review|approved|superseded] [--kind adr|spec|rfc|plan]
-  codepanel artifact <artifactId>
-  codepanel artifact create|update|comment|decompose <file|->
-  codepanel artifact resolve <artifactId> <commentId> [--note text] [--agent name]
-  codepanel health <owner/name>
+  codepanel sharing [file|-]   List results or send sharing JSON (sharing:manage)
+  codepanel conversation [file|-]    List or send, open, edit and delete with JSON
+${ARTIFACT_USAGE}
   codepanel learnings <owner/name>
   codepanel learn <owner/name> <text...> [--scope <path>] [--pr n] [--agent name]
   codepanel learning <owner/name> L3 up|down [--reason r] [--note text] [--pr n] [--agent name]
@@ -82,6 +82,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel outcomes add <owner/name> --kind <k> --title <text> [--pr n] [--sha commit] [--note text] [--url url] [--external-id id] [--agent name]
   codepanel outcomes mark|unmark <owner/name> O3 [--note text] [--agent name]
   codepanel policy [show] <owner/name> [--refresh]
+  codepanel policy security [owner/name]
   codepanel policy explain <owner/name#123> [--refresh]
   codepanel policy backtest <owner/name> [--file <path>] [--days n]
   codepanel policy break-glass <owner/name#123> --incident <id> [--reason <text>]
@@ -94,8 +95,8 @@ other than codepanel.ai; the environment takes precedence.
   codepanel decision override <id> <text...> [--reason text] [--learn]
   codepanel presence [--intent text] [--agent name] [--session-key key]
   codepanel projects
-  codepanel peers [--repo owner/name] [--search text] [--agent name] [--host session|runner|cloud]
-  codepanel reviews [--repo owner/name] [--search text] [--cursor <c>]
+  codepanel peers [--status waiting|question|permission] [--order recent|waiting|deadline|longest|quietest] [--names omit] [--repo owner/name] [--search text] [--agent name] [--host session|runner|cloud]
+  codepanel reviews [--view latest|open|blocked] [--repo owner/name] [--search text] [--cursor <c>]
   codepanel sessions [--view chats] [--search text] [--place this_mac|cloud] [--repo owner/name] [--group needs_you|open_pr|no_pr|done] [--cursor <c>]
   codepanel session <id>
   codepanel session start <owner/name> [--idempotency-key <key>] [--place this_mac|cloud] [--title <t>] [--coding-agent <id>] [--pr <n>] <prompt...>
@@ -103,7 +104,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel session stop <id>
 
   codepanel task start <owner/name> [--idempotency-key <key>] [--coding-agent <id>] [--team <id>] [--host cloud|local] [--ticket <key>] [--artifact <id>] [--lane <l>] [--write-scope a,b] [--acceptance-command <cmd>] [--max-diff-lines <n>] [--allow-surface-growth] [--size 4gb|8gb|12gb|16gb|32gb|64gb] [--gpu] [--gpu-vram <GB>] [--provider cloudflare|fly|device] --title <title> <prompt...>
-  codepanel task delegate <owner/name> [--idempotency-key <key>] --title <title> [--tier economy|balanced|frontier] [--base-branch <b>] [--context text] [--files a,b] [--constraints text] [--done-when text] [--acceptance-command <cmd>] [--no-land] [--session <key>] [--no-escalate] [--size <size>] [--provider cloudflare|fly] <prompt...>
+  codepanel task delegate <owner/name> [--idempotency-key <key>] --title <title> [--tier economy|balanced|frontier] [--base-branch <b> | --fork-run <runId>] [--context text] [--files a,b] [--constraints text] [--done-when text] [--acceptance-command <cmd>] [--no-land] [--session <key>] [--no-escalate] [--size <size>] [--provider cloudflare|fly] <prompt...>
   codepanel task delegate <owner/name> [--idempotency-key <key>] --title <title> --model <provider/id> <prompt...>
   codepanel task handoffs [--session <key>] [--repo <owner/name>] [--limit <n>]
   codepanel task get <taskId>
@@ -116,8 +117,9 @@ other than codepanel.ai; the environment takes precedence.
   codepanel events delete|enable|test <endpointId>
   codepanel events deliveries <endpointId> [--state pending|delivered|failed] [--limit n]
   codepanel events redeliver <deliveryId>
-  codepanel tasks [--status queued|running|needs_you|succeeded|failed|stopped] [--repo owner/name]
-  codepanel run get|diff <runId> [--detail]
+  codepanel tasks [--cloud-health] [--status queued|running|paused|needs_you|succeeded|failed|stopped] [--repo owner/name]
+                  [--search "title words"] [--host local|cloud] [--limit n] [--cursor c]
+  codepanel run get|diff|evidence <runId> [--detail]
   codepanel run wait <runId> [--until attention|end] [--after <n>] [--timeout <secs>]
   codepanel run answer <runId> <interruptId> allow|deny [--agent name]
   codepanel run answer <runId> <interruptId> reply <text...> [--agent name]
@@ -129,12 +131,14 @@ other than codepanel.ai; the environment takes precedence.
   codepanel run switch <runId> --cheaper [--reason text]
   codepanel run recover <runId> raise <usd>
   codepanel run recover <runId> cheaper
-  codepanel tickets [--repo owner/name] [--search words] [--assignee person|agents] [--state open|closed] [--kind kind] [--cursor token] [--limit 1-100]
-  codepanel inbox [--activity] [--live-stats] [--repo owner/name] [--search text] [--item <id>] [--cursor <nextCursor>]
+  codepanel tickets open "question" [choice1 [choice2]] [--details text] [--suggested-choice text] [--repo owner/name] [--assignee person|agents]
+  codepanel tickets [--repo owner/name|none] [--search words] [--assignee person|agents] [--state open|closed|all] [--kind kind] [--cursor token] [--limit 1-100]
+  codepanel inbox [--category questions|permissions|reviews|stops|blocking|alerts|design] [--activity] [--since epoch-ms [--activity-cursor token]] [--live-stats] [--repo owner/name|none] [--search text] [--item <id>] [--cursor <nextCursor>]
+    Quote a chat reference for exact search, e.g. --search "[ticket:UUID]" or (Inbox only) "[inbox:encodedID]".
   codepanel inbox [--wait [--known <keys>] [--timeout <secs>]]
   codepanel inbox answer allow|deny <runId:interruptId...> [--agent name]
   codepanel inbox dismiss <runId> [--undo]
-  codepanel swarms
+  codepanel swarms [--repo owner/name] [--state all|live|ended] [--search words] [--limit n] [--cursor c]
   codepanel cloud-swarm [list] [--limit <n>]
   codepanel cloud-swarm get <swarmId>
   codepanel cloud-swarm start --title <t> --prompt <p> <id=input...> [--worker-provider p] [--worker-model m] [--coordinator-provider p] [--coordinator-model m] [--concurrency n] [--max-usd usd]
@@ -174,7 +178,7 @@ other than codepanel.ai; the environment takes precedence.
   codepanel autopilot permissions allow --run <runId> --interrupt <interruptId>
   codepanel defaults [set --new-thread <v> --swarm-worker <v> --planner <v> --fallback <v>]
   codepanel rules
-  codepanel rules create ci_failed|pr_stalled|dependabot_pr|issue_labeled|schedule [--repo <owner/name>] [--name <text>] [--label <text>] [--idle-minutes <n>] [--schedule <cron>] [--prompt <text>] [--worker <worker>] [--task-usd <usd>] [--day-usd <usd>] [--max-concurrent <n>] [--host local|cloud]
+  codepanel rules create ci_failed|review_blocked|pr_stalled|dependabot_pr|issue_labeled|schedule [--repo <owner/name>] [--name <text>] [--label <text>] [--idle-minutes <n>] [--schedule <cron>] [--prompt <text>] [--worker <worker>] [--task-usd <usd>] [--day-usd <usd>] [--max-concurrent <n>] [--host local|cloud]
   codepanel rules update <ruleId> [--repo <owner/name>] [--name <text>] [--prompt <text>] [--worker <worker>] [--task-usd <usd>] [--day-usd <usd>] [--max-concurrent <n>] [--host local|cloud]
   codepanel rules enable|disable|delete <ruleId>
   codepanel rules rotate-secret <ruleId>
@@ -288,11 +292,12 @@ task start queues an agent app task (tasks:write) for a coding agent (--coding-a
 repository's team or the account's default). It runs in CodePanel's cloud unless --host local or the repository's environment
 says otherwise; a local task wakes a runner on this machine, which claims it. task get prints it with its
 runs and their measures; task stop cancels it, and a running local run stops at its next step; task retry queues a failed
-or stopped task again; task bulk stops or retries many tasks in one call. task report is how an agent outside CodePanel's
+or stopped task again. It can also resend a cloud task still queued after one minute.
+task bulk stops or retries many tasks in one call. task report is how an agent outside CodePanel's
 runners (Claude Code, Codex) ends a task it worked: it is recorded as a run, and task.ended goes to the event endpoints.
 events manages where signed events go (task.ended, run.ended, review.completed, gate.changed, inbox.item_created);
 events add prints the endpoint's signing secret once. Reads need read; changes need repos:write.
-swarms prints each team run, live first: its team, title, subtasks merged, running and failed, and spend against the team's cap.
+swarms searches team, title and repository before paging (12 by default, up to 100). Live runs first: its team, title, subtasks merged, running and failed, and spend against the team's cap.
 inbox prints what waits on you across every run, most blocking first, with each item's targets and the call that
 settles it, then a stats line; inbox --wait blocks until something new waits (pass the --known line it prints back to skip
 what you already left for later); inbox answer allows or denies many interrupts at once (interrupts:answer); inbox dismiss takes an ended
@@ -332,8 +337,8 @@ autopilot mode reads the account's permission mode; an argument sets it (agents:
 command, auto runs what the rules allow and waits on the rest, autopilot lets the policy decide what the rules leave to ask (no
 entry is a refusal), full_access allows what no deny rule refuses. A run a permission blocked says why in run get and task get:
 the action refused, the code and what decided it (rule id, mode, deadline), the mode and rules preset it ran under, and the next step.
-autopilot day-cap reads what every run together may spend through the model proxy in a UTC day; an amount (at most
-$1000) or default ($25) sets it (budget:write); ticket-cap sets what one ticket's runs together may spend, or off.
+autopilot day-cap shows the current and default daily limits for agent model calls across all runs (UTC).
+Pass an amount up to $1000 or default to set it (budget:write). ticket-cap limits spend across one ticket's runs.
 autopilot permissions lists the commands always allowed per repository; allow keeps one exact command (or the command of
 a run's permission) as a standing allow, which needs a token with rules:write: no token gets it by default, since
 it widens what agents run without asking. remove takes one back (tasks:write).
@@ -351,7 +356,7 @@ the repositories it has a checkout for. A queued task starts on a runner online 
 machines lists the sizes a task can ask for (--size on task start, task delegate and env set): which provider runs
 each now and why not, plan hours an hour, whether your plan includes it, and your devices' memory and GPUs. A size
 above the plan is refused with plan_required; --gpu (or --gpu-vram <GB>) sends the task to a device that has one.
-devices lists connected workstations and Home Lab machines: online status, CPU/RAM workload, tracked sessions, auto-heal, and Flight Deck visibility; subcommands list/revoke device keys and inspect or cancel NodeDO commands.
+devices lists connected workstations and Home Lab machines: online status, CPU/RAM workload, tracked sessions, auto-heal, and floating panel visibility; subcommands list/revoke device keys and inspect or cancel NodeDO commands.
 workload-identity shows how a service trusts CodePanel runs as a Workload Authorization Grant issuer (pin iss and
 the tenant claim, your account id, shown in Settings → API tokens) and the assertions signed lately; revoke cuts one run, or with --all
 every run started until now, off at once (signed assertions expire within five minutes); assertion signs one for a
@@ -360,7 +365,7 @@ spend explains the UTC month's model costs and coverage. optimize reads spend su
 quality, provider health and balanced/economy panel alternatives for the named repository; it changes
 no settings. Use panel apply --repo to change that repository, and save its JSON undo object.
 
-budget prints the account's monthly budget and, given a repository, its own cap, with this month's
+budget shows daily and monthly room for agent calls, the account's monthly budget and, given a repository, its own cap, with this month's
 own-key spend, held and left; budget set changes them and prints both before and after. A cap is checked
 as well as the account budget; --cap none leaves only the account budget.
 auto-reload prints credits auto-reload; on, off and set change it (--pack 25|50|100|250, --cap at least

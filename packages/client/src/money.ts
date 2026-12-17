@@ -29,3 +29,11 @@ export function taskUsd(usd: number): string {
 export function machineDebit(micros: number): string {
 	return taskUsd(micros / 1_000_000);
 }
+
+/** Keep the sign in the label so even a fraction of a cent owed is visible. */
+export function creditFigure(usd: number | undefined) {
+	return {
+		owed: usd != null && usd < 0,
+		amount: usd == null ? undefined : formatSpend(Math.abs(usd)),
+	};
+}

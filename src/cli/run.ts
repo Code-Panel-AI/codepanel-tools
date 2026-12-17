@@ -1,3 +1,5 @@
+import { executeConversation } from "./conversationCommand";
+import { executeSharing } from "./sharingCommand";
 /**
  * Turn a parsed command into API calls, and the result into text.
  */
@@ -219,6 +221,10 @@ export async function execute(
 		case "plan.create":
 		case "plan.step":
 			return executePlan(command, client, options.signal);
+		case "sharing":
+			return executeSharing(client, command.source, options.signal);
+		case "conversation":
+			return executeConversation(client, command.source, options.signal);
 		case "artifacts":
 		case "artifact":
 		case "artifact.create":
@@ -226,6 +232,10 @@ export async function execute(
 		case "artifact.comment":
 		case "artifact.resolve":
 		case "artifact.decompose":
+		case "governance":
+		case "governance.supervision":
+		case "governance.refresh":
+		case "governance.preview":
 		case "health":
 			return executeArtifacts(command, client, options.signal);
 		case "learnings":
@@ -253,6 +263,7 @@ export async function execute(
 		case "outcomes.mark":
 			return executeOutcomes(command, client);
 		case "policy":
+		case "policy.security":
 		case "policy.explain":
 		case "policy.backtest":
 		case "policy.breakGlass":
@@ -424,6 +435,9 @@ export function format(command: Command, result: unknown): string {
 		case "plan.create":
 		case "plan.step":
 			return formatPlan(command, result);
+		case "sharing":
+		case "conversation":
+			return JSON.stringify(result, null, 2);
 		case "artifacts":
 		case "artifact":
 		case "artifact.create":
@@ -431,6 +445,10 @@ export function format(command: Command, result: unknown): string {
 		case "artifact.comment":
 		case "artifact.resolve":
 		case "artifact.decompose":
+		case "governance":
+		case "governance.supervision":
+		case "governance.refresh":
+		case "governance.preview":
 		case "health":
 			return formatArtifacts(command, result);
 		case "learnings":
@@ -458,6 +476,7 @@ export function format(command: Command, result: unknown): string {
 		case "outcomes.mark":
 			return formatOutcomes(command, result);
 		case "policy":
+		case "policy.security":
 		case "policy.explain":
 		case "policy.backtest":
 		case "policy.breakGlass":

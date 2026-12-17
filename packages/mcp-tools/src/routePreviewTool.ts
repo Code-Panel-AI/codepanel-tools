@@ -1,9 +1,8 @@
 /**
- * What a task on one repository routes to now (GET /autopilot/route), the
- * read behind the desktop app's model picker: the team Auto sends it to,
- * the member routing by record picks and why, each agent's record there,
- * and the models no agent runs yet. The output schema mirrors
- * convex/autopilot/picker.ts field for field.
+ * What a task on one repository routes to now (GET /autopilot/route), the read behind
+ * the desktop app's model picker: the team Auto sends it to, the member routing by
+ * record picks and why, each agent's record there, and the models no agent runs yet.
+ * The output schema mirrors the route preview response.
  */
 import { z } from "zod";
 import {

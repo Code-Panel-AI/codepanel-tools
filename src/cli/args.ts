@@ -6,7 +6,7 @@
  */
 import { parseAdmin } from "./adminArgs";
 import { parseAgents } from "./agentsCommand";
-import { parseArtifact, parseArtifacts, parseHealth } from "./artifactsCommand";
+import { parseArtifact, parseArtifacts, parseGovernance, parseHealth } from "./artifactsCommand";
 import { parseAutopilot } from "./autopilotCommand";
 import { parseCloudSwarm } from "./cloudSwarmCommand";
 import type { Command } from "./command";
@@ -170,7 +170,7 @@ function parseCommand(positionals: string[], r: Reader): Command {
 		case "inbox":
 			return parseInbox(rest, r);
 		case "swarms":
-			return parseSwarms(rest);
+			return parseSwarms(rest, r);
 		case "cloud-swarm":
 			return parseCloudSwarm(rest, r);
 		case "agents":
@@ -223,10 +223,18 @@ function parseCommand(positionals: string[], r: Reader): Command {
 			return parsePlan(rest, r);
 		case "policy":
 			return parsePolicy(rest, r);
+		case "sharing":
+			noExtra(rest.slice(1));
+			return { kind: "sharing", source: rest[0] };
+		case "conversation":
+			noExtra(rest.slice(1));
+			return { kind: "conversation", source: rest[0] };
 		case "artifacts":
 			return parseArtifacts(rest, r);
 		case "artifact":
 			return parseArtifact(rest, r);
+		case "governance":
+			return parseGovernance(rest);
 		case "health":
 			return parseHealth(rest);
 		default:

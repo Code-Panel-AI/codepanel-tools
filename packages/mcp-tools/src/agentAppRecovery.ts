@@ -1,8 +1,7 @@
 /**
- * What an agent app tool's error says to do next, by error code, for the
- * errors whose server message names none (run.ts adds it as nextAction).
- * A run refusal (convex/lib/runRefusal.ts) and a bad page cursor bring
- * their own, which win.
+ * What an agent app tool's error says to do next, by error code, for the errors whose
+ * server message names none (run.ts adds it as nextAction). A run refusal and a bad
+ * page cursor bring their own, which win.
  */
 import type { Recovery } from "./define";
 

@@ -1,8 +1,8 @@
 /**
- * The bounds on a team's settings, shared by Convex (which refuses a value
- * outside them), /api/v1, the MCP tool descriptions and the teams page. A
- * team's caps are the figures `authorizeSpawn` enforces for a run's whole
- * tree (packages/agent/src/engine/team.ts); these bounds keep a stored team runnable.
+ * The bounds on a team's settings, shared by /api/v1, the MCP tool descriptions and
+ * the teams page. A team's caps are the figures `authorizeSpawn` enforces for a run's
+ * whole tree (packages/agent/src/engine/team.ts); these bounds keep a stored team
+ * runnable.
  */
 
 export interface CapBound {

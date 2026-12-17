@@ -80,6 +80,13 @@ export const DELEGATE_TOOLS = [
 				.enum(["open_weight", "any"])
 				.optional()
 				.describe("open_weight (default) ranks cheap open-weight coding models first"),
+			forkRunId: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					"Fork an ended cloud run in this repo with a saved sandbox.workspace. Omit baseBranch and prNumber. The new PR stays open unless land is true.",
+				),
 			baseBranch: z
 				.string()
 				.optional()
@@ -114,7 +121,9 @@ export const DELEGATE_TOOLS = [
 			land: z
 				.boolean()
 				.optional()
-				.describe("Land its pull request once the gate passes (default true)"),
+				.describe(
+					"Land its pull request once the gate passes (default false for forks, true otherwise)",
+				),
 			machine: machineArg.optional(),
 		},
 		output: TASK_STARTED_OUTPUT,

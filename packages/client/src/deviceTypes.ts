@@ -13,6 +13,18 @@ export type NodeTrustTierView =
 	| "personal_device"
 	| "remote_vm"
 	| "saas_connector";
+/** Notification-only rows must never authorize a signed command. */
+export const ALERT_KEY_PREFIX = "cp_alert_v1_";
+const ALERT_UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+export function isAlertKey(id: string, deviceName: string) {
+	if (id.startsWith(ALERT_KEY_PREFIX)) return ALERT_UUID.test(id.slice(ALERT_KEY_PREFIX.length));
+	// Only recognize preview clients by their complete registration. People choose arbitrary signing key IDs.
+	return (
+		(deviceName === "iPhone alerts" || deviceName === "Browser alerts") &&
+		id.startsWith("phone-") &&
+		ALERT_UUID.test(id.slice("phone-".length))
+	);
+}
 export type DeviceKeyTrustLevelView = "standard" | "biometric";
 export type PushPlatformView = "apns" | "fcm" | "webpush";
 export type SyncEntityTypeView =
@@ -91,6 +103,7 @@ export interface DeviceList {
 }
 
 export interface DeviceKeyView {
+	purpose?: "alerts" | "signing";
 	id: string;
 	keyId: string;
 	deviceName: string;
@@ -116,6 +129,8 @@ export interface PushTokenView {
 }
 
 export interface PushTokenList {
+	configuredPlatforms?: PushPlatformView[];
+	webPushPublicKey?: string;
 	tokens: PushTokenView[];
 }
 

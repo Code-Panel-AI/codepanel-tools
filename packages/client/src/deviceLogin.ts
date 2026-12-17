@@ -1,7 +1,7 @@
 /**
- * Device login for the CLI (RFC 8628 shape): ask the deployment for a code,
- * let the person approve it in their browser, poll until a token comes back.
- * See convex/device.ts and docs/api-and-agents.md.
+ * Device login for the CLI (RFC 8628 shape): ask the deployment for a code, let the
+ * person approve it in their browser, poll until a token comes back. See
+ * docs/api-and-agents.md.
  */
 import { abortableSleep } from "./wait";
 

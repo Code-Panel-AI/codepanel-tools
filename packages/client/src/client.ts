@@ -89,7 +89,7 @@ export {
 	type ReasoningEffort,
 };
 
-/** How the task ended for an agent reporting a problem. Mirrors AGENT_FEEDBACK_OUTCOMES in convex/lib/siteFeedback.ts. */
+/** How the task ended for an agent reporting a problem. Mirrors AGENT_FEEDBACK_OUTCOMES. */
 export const AGENT_FEEDBACK_OUTCOMES = ["gave_up", "worked_around", "succeeded"] as const;
 
 /** A report to the CodePanel team about CodePanel's own tools (POST /agent-feedback). */
@@ -109,7 +109,7 @@ export interface AgentFeedbackReceived {
 	note: string;
 }
 
-/** Why a finding was dismissed. Mirrors DISMISS_REASONS in convex/lib/dismissal.ts. */
+/** Why a finding was dismissed. Mirrors DISMISS_REASONS. */
 export const DISMISS_REASONS = [
 	"false_positive",
 	"wrong_location",
@@ -120,7 +120,7 @@ export const DISMISS_REASONS = [
 ] as const;
 export type DismissReason = (typeof DISMISS_REASONS)[number];
 
-/** Review switches a repository may set. Mirrors REPO_SWITCHES in convex/lib/reviewSwitches.ts. */
+/** Review switches a repository may set. Mirrors REPO_SWITCHES. */
 export const REPO_SWITCHES = [
 	"REVIEW_CACHEABLE_PROMPTS",
 	"REVIEW_REVIEWER_TOOLS",
@@ -158,12 +158,12 @@ export type ReviewSwitchStates = Record<
 	}
 >;
 
-/** Which findings must be answered before the commit status passes. Mirrors GATE_LEVELS in convex/lib/gate.ts. */
+/** Which findings must be answered before the commit status passes. Mirrors GATE_LEVELS. */
 export const GATE_LEVELS = ["off", "critical", "warning_high", "warning", "all"] as const;
 export type GateLevel = (typeof GATE_LEVELS)[number];
 export { GATE_MODES, NO_VERDICT_POLICIES } from "./reviewLiterals";
 
-/** When findings are handed to a person. Mirrors ESCALATION_TRIGGERS in convex/lib/escalation.ts. */
+/** When findings are handed to a person. Mirrors ESCALATION_TRIGGERS. */
 export const ESCALATION_TRIGGERS = [
 	"upheld_critical",
 	"round_limit",
@@ -178,10 +178,9 @@ export interface EscalationSetting {
 }
 
 /**
- * Judge a change outside its author's model family (convex/lib/crossFamily.ts).
- * A pull request is full lane when a changed file matches a glob in
- * `fullLanePaths` or its description contains `fullLaneMarker`; its verdict
- * then also comes from a frontier model.
+ * Judge a change outside its author's model family. A pull request is full lane when
+ * a changed file matches a glob in `fullLanePaths` or its description contains
+ * `fullLaneMarker`; its verdict then also comes from a frontier model.
  */
 export interface CrossFamilySetting {
 	enabled: boolean;
@@ -189,7 +188,7 @@ export interface CrossFamilySetting {
 	fullLaneMarker?: string;
 }
 
-/** Why a finding was rated so. Mirrors FEEDBACK_REASONS in convex/lib/feedback.ts. */
+/** Why a finding was rated so. Mirrors FEEDBACK_REASONS. */
 export const FEEDBACK_REASONS = [
 	"fixed",
 	"useful",
@@ -409,7 +408,7 @@ export interface Ok {
 	ok: true;
 }
 
-/** What a failed request's JSON body carries besides the message (convex/api/routes.ts errorBody). */
+/** What a failed request's JSON body carries besides the message. */
 export interface ErrorDetails {
 	code?: ApiErrorCode;
 	/** Seconds to wait before retrying, for rate_limited. */
@@ -418,7 +417,7 @@ export interface ErrorDetails {
 	scope?: string;
 	applied?: false;
 	fields?: string[];
-	/** For a precondition, its stable reason, e.g. "credits_required" (convex/lib/refusal.ts). */
+	/** For a precondition, its stable reason, e.g. "credits_required". */
 	reason?: string;
 	/** The call that would succeed instead, when the server names one. */
 	nextAction?: string;
@@ -789,6 +788,10 @@ export class CodePanelClient {
 		this.request<LocalReviewStored>("POST", "/reviews/local", { ...args });
 	sendAgentFeedback = (args: AgentFeedbackArgs) =>
 		this.request<AgentFeedbackReceived>("POST", "/agent-feedback", { ...args });
+	getSecurityReport = (repo?: string) =>
+		this.request<
+			paths["/api/v1/security/report"]["get"]["responses"][200]["content"]["application/json"]
+		>("GET", "/security/report", { repo });
 	getPolicy = (repo: string, refresh?: boolean) =>
 		this.request<RepoPolicy>("GET", "/policy", { repo, ...(refresh ? { refresh: "true" } : {}) });
 	getPullPolicy = (repo: string, pr: number, refresh?: boolean) =>

@@ -134,12 +134,13 @@ export function executeAutopilot(
 }
 
 function dayCapLine(state: AgentDayCap): string {
-	const source = state.source === "default" ? " (the default)" : "";
+	const source =
+		state.source === "default" ? "default" : `custom, default $${state.defaultUsd.toFixed(2)}`;
 	const ticket =
 		state.ticketCapUsd === null
 			? "no per-ticket cap"
-			: `$${state.ticketCapUsd.toFixed(2)} per ticket over all its runs`;
-	return `Agents may spend $${state.dayCapUsd.toFixed(2)} a UTC day through the model proxy${source}, and ${ticket}; at most $${state.maxUsd.toFixed(2)}.`;
+			: `$${state.ticketCapUsd.toFixed(2)} per ticket`;
+	return `Daily agent cap $${state.dayCapUsd.toFixed(2)} (${source}, maximum $${state.maxUsd.toFixed(2)}). Resets at 00:00 UTC. Across runs, ${ticket}.`;
 }
 
 const ticketCapText = (usd: number | null) => (usd === null ? "none" : `$${usd.toFixed(2)}`);

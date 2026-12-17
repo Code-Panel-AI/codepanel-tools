@@ -1,5 +1,11 @@
 import type { paths } from "./api/openapi.gen";
 
+export const REVIEW_VIEWS = ["latest", "open", "blocked"] as const;
+export type ReviewScope = Exclude<(typeof REVIEW_VIEWS)[number], "latest">;
+export function reviewScope(value: unknown): ReviewScope | undefined {
+	return value === "open" || value === "blocked" ? value : undefined;
+}
+
 export const REVIEW_WORD_LIMIT = 16;
 export function reviewWords(search?: string) {
 	return search?.split(/\s+/).filter(Boolean) ?? [];

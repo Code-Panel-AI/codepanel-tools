@@ -7,6 +7,15 @@ import { pr, repo, tool } from "./define";
 
 export const POLICY_TOOLS = [
 	tool({
+		name: "get_security_report",
+		title: "Review security policy and fix evidence",
+		description:
+			"Summarize stored repository policies, required checks, review findings and confirmed fixes. Read nextAction and truncation flags. Use get_review for live review details.",
+		input: { repo: repo.optional() },
+		writes: false,
+		run: async (c, a) => c.getSecurityReport(a.repo),
+	}),
+	tool({
 		name: "get_policy",
 		title: "Read repository or pull request merge policy",
 		description:

@@ -35,9 +35,9 @@ export const BUDGET_TOOLS = [
 	}),
 	tool({
 		name: "get_budget",
-		title: "Get monthly budget",
+		title: "Get monthly budget and daily agent cap",
 		description:
-			"The account's monthly budget (limitUsd, source default|custom|none) and, with repo, the repository's own cap (capUsd, null for none), each with this month's own-key spentUsd, heldUsd (running rounds) and remainingUsd, and status unlimited|open|reached|uncountable. repo.review says what the next round on it meets: status, remainingUsd, limitedBy (repo or account) and the refusal it would get.",
+			"The account's monthly budget (limitUsd, source default|custom|none) and, with repo, the repository's own cap (capUsd, null for none), each with this month's own-key spentUsd, heldUsd (running rounds) and remainingUsd, and status unlimited|open|reached. agentCalls.day shows the daily cap across keys and credits, including active holds. agentCalls.monthly includes account holds plus own-key proxy holds. These limits overlap. repo.review says what the next round on it meets: status, remainingUsd, limitedBy (repo or account) and the refusal it would get.",
 		input: { repo: repo.optional() },
 		writes: false,
 		run: (c, a) => c.getBudget(a.repo),

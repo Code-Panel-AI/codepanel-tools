@@ -20,7 +20,10 @@ import type { CodePanelClient } from "./client";
 export async function readInbox(
 	client: CodePanelClient,
 	filters: {
+		category?: Inbox["category"];
 		activity?: "recent";
+		activitySince?: number;
+		activityCursor?: string;
 		stats?: "live";
 		cursor?: string;
 		repo?: string;
@@ -31,6 +34,9 @@ export async function readInbox(
 	const query = { ...filters, search: filters.search?.trim() || undefined };
 	const result = await client.request<Inbox>("GET", "/inbox", query);
 	if (
+		query.activityCursor !== result.briefing?.cursor ||
+		(query.activitySince !== undefined && result.briefing?.since !== query.activitySince) ||
+		query.category !== result.category ||
 		((query.repo || query.item || query.search || query.cursor) && !result.scoped) ||
 		(query.cursor !== undefined && result.nextCursor === undefined)
 	)

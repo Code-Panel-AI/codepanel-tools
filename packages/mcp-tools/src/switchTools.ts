@@ -1,7 +1,6 @@
 /**
- * A repository's own review switches over the deployment's environment
- * (convex/lib/reviewSwitches.ts): read with get_review_switches, set through
- * update_repo_settings' reviewSwitches.
+ * A repository's own review switches over the deployment's environment: read with
+ * get_review_switches, set through update_repo_settings' reviewSwitches.
  */
 import { z } from "zod";
 import { REPO_SWITCHES } from "../../client/src/client";

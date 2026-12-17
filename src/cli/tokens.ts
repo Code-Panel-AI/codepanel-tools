@@ -8,6 +8,7 @@ import { UsageError } from "./usageError";
 const BOOLEAN_FLAGS = new Set([
 	"activity",
 	"live-stats",
+	"cloud-health",
 	"outputs",
 	"cheaper",
 	"saved",
@@ -48,6 +49,8 @@ const BOOLEAN_FLAGS = new Set([
 const VALUE_FLAGS = new Set([
 	"known",
 	"assignee",
+	"details",
+	"suggested-choice",
 	"state",
 	"approval",
 	"category",
@@ -78,6 +81,7 @@ const VALUE_FLAGS = new Set([
 	"coding-agent",
 	"concurrency",
 	"base-branch",
+	"fork-run",
 	"constraints",
 	"idempotency-key",
 	"done-when",
@@ -87,6 +91,7 @@ const VALUE_FLAGS = new Set([
 	"coordinator-provider",
 	"cost",
 	"cursor",
+	"activity-cursor",
 	"device-key",
 	"since",
 	"days",
@@ -183,6 +188,7 @@ const VALUE_FLAGS = new Set([
 	"step-back-after-rounds",
 	"submit",
 	"session-key",
+	"names",
 	"source",
 	"sha",
 	"status",
@@ -234,7 +240,7 @@ const END_OF_OPTIONS = "--";
  */
 const SHORT_OPTION = /^-[A-Za-z]\S*$/;
 
-/** The server's MAX_AUTO_ROUNDS; the CLI imports no runtime code from convex/. */
+/** The server's MAX_AUTO_ROUNDS. */
 export const MAX_ROUNDS = 50;
 
 export interface Tokens {

@@ -10,7 +10,7 @@ export const TOKEN_PATTERN = /^cpk_[A-Za-z0-9_-]{43}$/;
 
 /**
  * The API of the hosted service: codepanel.ai itself, whose site forwards
- * /api/v1 to the backend (src/lib/convexPassthrough.ts), so clients name an
+ * /api/v1 to the backend, so clients name an
  * address the backend can move behind. `codepanel login` uses it when
  * nothing names a deployment; another, such as a development one, is chosen
  * with --url or CODEPANEL_URL.
@@ -23,9 +23,8 @@ export const HOSTED_API_URL = "https://codepanel.ai";
  */
 export const LEGACY_HOSTED_API_URL = "https://zealous-schnauzer-450.convex.site";
 /**
- * The hosted site, where the /device page that approves logins lives: the
- * server's DEFAULT_SITE_URL (convex/lib/reviewLinks.ts, kept equal by a
- * test), the site a deployment links to when SITE_URL is unset.
+ * The hosted site, where the /device page that approves logins lives: the server's DEFAULT_SITE_URL,
+ * the site a deployment links to when SITE_URL is unset.
  */
 export const HOSTED_SITE_URL = "https://codepanel.ai";
 
@@ -39,7 +38,7 @@ const HOSTED_HOSTS = new Set([
 ]);
 /** Hosts plain http may reach: a deployment on this machine, as in local development. */
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-/** A Convex deployment serves its functions on .convex.cloud and its HTTP routes on .convex.site. */
+/** Normalize legacy deployment hosts to the HTTP origin. */
 const CONVEX_CLOUD_HOST = /\.convex\.cloud$/;
 
 /**
@@ -75,9 +74,8 @@ export function apiUrlFor(raw: string): string {
 }
 
 /**
- * Headers that say which client made a call and which tools version it runs,
- * so the server can tell guidance versions apart (convex/loop/caller.ts reads
- * them, with the same names).
+ * Headers that say which client made a call and which tools version it runs, so the server can tell
+ * guidance versions apart.
  */
 export const CLIENT_HEADER = "X-CodePanel-Client";
 export const PLUGIN_VERSION_HEADER = "X-CodePanel-Plugin-Version";
@@ -110,9 +108,7 @@ export interface ClientConfig {
 }
 
 /**
- * Mirrors the rules of parseTraceparent in convex/lib/traceparent.ts, which
- * the tools cannot import: this shape, less RESERVED_TRACEPARENT. Upper-case
- * hex passes here as there; the server lower-cases it.
+ * Accept the traceparent format except RESERVED_TRACEPARENT. The server normalizes upper-case hex.
  */
 const TRACEPARENT_PATTERN = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/i;
 

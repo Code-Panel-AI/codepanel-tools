@@ -71,6 +71,7 @@ export const SETUP_PROFILE_TOOLS: ReadonlySet<string> = new Set([
 	"list_learnings",
 	"add_learning",
 	"rate_learning",
+	"get_security_report",
 	"get_policy",
 	"backtest_policy",
 	"declare_break_glass",

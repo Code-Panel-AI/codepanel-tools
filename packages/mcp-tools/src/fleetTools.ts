@@ -10,7 +10,7 @@ import type { Swarms, TasksBulked } from "../../client/src/apiTypes";
 import { BULK_RECOVERY, READ_RECOVERY } from "./agentAppRecovery";
 import { tool } from "./define";
 
-/** The most tasks one bulk_tasks call takes (convex/autopilot/fleetCore.ts). */
+/** The most tasks one bulk_tasks call takes. */
 const MAX_BULK_TASKS = 100;
 
 const swarm = z.object({
@@ -38,12 +38,22 @@ export const FLEET_TOOLS = [
 		name: "list_swarms",
 		title: "List swarms",
 		description:
-			"Use it to see how the account's team runs are going at a glance: each swarm (one team run) with its team, task title, repo, status, live (not ended), subtasks total, merged, running and failed, and usd spent against capUsd, the team's cap per run. Live swarms first, then the latest ended ones, newest first. Read one in full with get_run (runId); stop or retry many tasks at once with bulk_tasks.",
-		input: {},
-		output: { swarms: z.array(swarm) },
+			"Use it to see how the account's team runs are going at a glance: each swarm (one team run) with its team, task title, repo, status, live (not ended), subtasks total, merged, running and failed, and usd spent against capUsd, the team's cap per run. Live swarms first, then ended ones, newest first. Filter before paging. Pass nextCursor as cursor with the same filters for more. Read one in full with get_run (runId); stop or retry many tasks at once with bulk_tasks.",
+		input: {
+			repo: z.string().optional().describe("Repository owner/name"),
+			state: z.enum(["all", "live", "ended"]).optional(),
+			search: z
+				.string()
+				.max(120)
+				.optional()
+				.describe("Match all words across team, task title and repository. Up to 16 words."),
+			limit: z.number().int().min(1).max(100).optional().describe("Default 12"),
+			cursor: z.string().optional().describe("Pass nextCursor with unchanged filters"),
+		},
+		output: { swarms: z.array(swarm), nextCursor: z.string().nullable().optional() },
 		writes: false,
 		recover: READ_RECOVERY,
-		run: (c) => c.request<Swarms>("GET", "/fleet/swarms"),
+		run: (c, a) => c.request<Swarms>("GET", "/fleet/swarms", a),
 	}),
 	tool({
 		name: "bulk_tasks",

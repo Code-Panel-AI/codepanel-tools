@@ -10,7 +10,8 @@
 						"authorizationUrl": "https://codepanel.ai/api/auth/oauth2/authorize",
 						"tokenUrl": "https://codepanel.ai/api/auth/oauth2/token",
 						"registrationUrl": "https://codepanel.ai/api/auth/oauth2/register",
-						"client": { "mode": "dcr" }
+						"client": { "mode": "dcr" },
+						"defaultScopes": ["read", "offline_access"]
 					}
 				}
 			}

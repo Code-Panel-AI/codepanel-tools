@@ -9,10 +9,17 @@
  * something new waits on you, as wait_for_inbox does.
  */
 
-import type { Inbox, InboxAnswered, InboxDismissed, TicketList } from "@codepanel/client/apiTypes";
+import type {
+	Inbox,
+	InboxAnswered,
+	InboxDismissed,
+	Ticket,
+	TicketList,
+} from "@codepanel/client/apiTypes";
 import type { CodePanelClient } from "@codepanel/client/client";
 import { wakeLocalRunner } from "@codepanel/client/localRunner";
 import { formatSpend } from "@codepanel/client/money";
+import { INBOX_CATEGORIES, type TicketQuestion } from "@codepanel/client/sessionLiterals";
 import {
 	INBOX_KEY_LENGTH,
 	MAX_INBOX_WAIT_SECONDS,
@@ -29,13 +36,17 @@ type Target = { runId: string; interruptId: string };
 export type InboxCommand =
 	| {
 			kind: "inbox";
+			category?: Inbox["category"];
 			activity?: "recent";
+			activitySince?: number;
+			activityCursor?: string;
 			stats?: "live";
 			cursor?: string;
 			repo?: string;
 			search?: string;
 			item?: string;
 	  }
+	| { kind: "inbox.openTicket"; body: TicketQuestion }
 	| { kind: "inbox.tickets"; filters: Record<string, string> }
 	| { kind: "inbox.wait"; known: string[]; timeoutSeconds: number }
 	| { kind: "inbox.answer"; answer: "allow" | "deny"; targets: Target[]; agent?: string }
@@ -47,6 +58,25 @@ interface FlagReader {
 }
 
 export function parseTickets(rest: string[], r: FlagReader): InboxCommand {
+	if (rest[0] === "open") {
+		const [, question, ...choices] = rest;
+		if (!question?.trim() || choices.length > 2 || choices.some((c) => !c.trim()))
+			throw new UsageError('expected tickets open "question" [choice1 [choice2]]');
+		const to = r.flag("assignee") ?? "person";
+		if (to !== "person" && to !== "agents")
+			throw new UsageError("--assignee takes person or agents");
+		return {
+			kind: "inbox.openTicket",
+			body: {
+				question,
+				choices,
+				to,
+				repo: r.flag("repo"),
+				details: r.flag("details"),
+				suggestedChoice: r.flag("suggested-choice"),
+			},
+		};
+	}
 	noExtra(rest);
 	const filters: Record<string, string> = { kind: "ticket" };
 	for (const name of ["assignee", "kind", "state", "repo", "search", "cursor", "limit"]) {
@@ -60,7 +90,23 @@ const TARGET = /^([^:\s]+):([^:\s]+)$/;
 const MS = 1000;
 const DEFAULT_WAIT_SECONDS = 300;
 
+function categoryOf(value?: string) {
+	if (value === undefined) return;
+	const category = INBOX_CATEGORIES.find((option) => option === value);
+	if (!category)
+		throw new UsageError(
+			"--category takes questions, permissions, reviews, stops, blocking, alerts or design",
+		);
+	return category;
+}
+
 function parseWait(r: FlagReader): InboxCommand {
+	if (r.flag("activity-cursor") !== undefined)
+		throw new UsageError("Use --activity-cursor without --wait.");
+	if (r.flag("since") !== undefined)
+		throw new UsageError("Use --since without --wait to read finished work.");
+	if (r.flag("category") !== undefined)
+		throw new UsageError("--wait covers the entire Inbox. Omit --category.");
 	if (r.flag("cursor") !== undefined)
 		throw new UsageError("Use --cursor without --wait to read the next batch.");
 	const timeout = r.flag("timeout");
@@ -90,15 +136,21 @@ function targetOf(arg: string): Target {
 /** `positionals` are what follows `inbox`. */
 export function parseInbox(positionals: string[], r: FlagReader): InboxCommand {
 	const [verb, first, ...rest] = positionals;
+	if (verb !== undefined && r.flag("activity-cursor") !== undefined)
+		throw new UsageError(
+			"Use --activity-cursor with inbox --since to read finished work, without a subcommand.",
+		);
 	if (verb === undefined)
 		return r.bool("wait")
 			? parseWait(r)
 			: {
 					kind: "inbox",
+					category: categoryOf(r.flag("category")),
 					cursor: r.flag("cursor"),
 					repo: r.flag("repo"),
 					search: r.flag("search"),
 					item: r.flag("item"),
+					...activityWindow(r),
 					activity: r.bool("activity") ? "recent" : undefined,
 					stats: r.bool("live-stats") ? "live" : undefined,
 				};
@@ -126,15 +178,20 @@ export async function executeInbox(
 	wake: () => Promise<boolean> = () => wakeLocalRunner(),
 ): Promise<unknown> {
 	switch (command.kind) {
+		case "inbox.openTicket":
+			return client.request<{ ticket: Ticket }>("POST", "/tickets", command.body);
 		case "inbox.tickets":
 			return client.request<TicketList>("GET", "/tickets/list", command.filters);
 		case "inbox":
 			return readInbox(client, {
+				category: command.category,
 				cursor: command.cursor,
 				repo: command.repo,
 				search: command.search,
 				item: command.item,
 				activity: command.activity,
+				activitySince: command.activitySince,
+				activityCursor: command.activityCursor,
 				stats: command.stats,
 			});
 		case "inbox.wait":
@@ -171,14 +228,58 @@ function itemLines(item: Item): string[] {
 				: `  targets `;
 	return [
 		`${item.kind} (blocks ${item.blocks}): ${item.summary} [${item.id}]`,
+		...(item.ticket?.escalation ? [`  ${item.ticket.escalation}`] : []),
 		...(item.deadlineAt
 			? [
 					`  ${item.blocks > 1 ? "first deadline" : "deadline"} ${new Date(item.deadlineAt).toISOString()}`,
 				]
 			: []),
-		subjectLine,
+		...(item.ticket ? [] : [subjectLine]),
 		`  next: ${item.nextAction}`,
 	];
+}
+
+function activityWindow(r: FlagReader) {
+	const activityCursor = r.flag("activity-cursor")?.trim();
+	const activitySince = startTime(r.flag("since"));
+	if (activityCursor !== undefined) {
+		if (!activityCursor) throw new UsageError("--activity-cursor needs a value");
+		if (activitySince === undefined)
+			throw new UsageError(
+				"Repeat --since with the original start time when using --activity-cursor.",
+			);
+	}
+	return { activityCursor, activitySince };
+}
+
+function startTime(value?: string) {
+	if (value === undefined) return;
+	if (!/^(0|[1-9]\d{0,14})$/.test(value))
+		throw new UsageError("Use --since with epoch milliseconds");
+	return Number(value);
+}
+
+function briefingLines({ briefing }: Inbox): string[] {
+	if (!briefing) return [];
+	const lines = [
+		`Finished work · ${new Date(briefing.since).toISOString()} to ${new Date(briefing.through).toISOString()} · ${briefing.tasks.length} tasks`,
+	];
+	if (briefing.more || briefing.cursor) lines.push("Results and costs for this batch only");
+	if (briefing.nextCursor)
+		lines.push(
+			`Older attempts · repeat with --since ${briefing.since} --activity-cursor ${briefing.nextCursor} and the same project`,
+		);
+	for (const task of briefing.tasks) {
+		const latest = task.attempts[0];
+		if (!latest) continue;
+		lines.push(
+			`${latest.repo} · ${latest.title} · ${latest.status} · ${formatSpend(task.usd)} · ${latest.taskId}`,
+		);
+		for (const row of task.attempts) {
+			lines.push(`  ${row.model} · ${row.status} · ${formatSpend(row.usd)} · ${row.nextAction}`);
+		}
+	}
+	return lines;
 }
 
 function statsLine({ stats }: Inbox): string {
@@ -213,11 +314,27 @@ export function formatInbox(command: InboxCommand, result: unknown): string {
 	switch (command.kind) {
 		case "inbox.wait":
 			return waitLines(result as WaitInboxResult).join("\n");
+		case "inbox.openTicket": {
+			const { ticket } = result as { ticket: Ticket };
+			return [ticket.id, ticket.state, ticket.assignee, ticket.repo, ticket.question]
+				.filter(Boolean)
+				.join(" · ");
+		}
 		case "inbox.tickets": {
 			const { tickets, nextCursor } = result as TicketList;
 			if (!tickets.length) return "No matching tickets.";
 			const rows = tickets.map((t) =>
-				[t.id, t.state, t.assignee, t.repo, t.question].filter(Boolean).join(" · "),
+				[
+					t.id,
+					t.state,
+					t.assignee,
+					t.inboxReason && `Inbox (${t.inboxReason.replace("_", " ")})`,
+					t.repo,
+					t.question,
+					t.escalation,
+				]
+					.filter(Boolean)
+					.join(" · "),
 			);
 			if (nextCursor) rows.push(`More tickets with the same filters and --cursor ${nextCursor}`);
 			return rows.join("\n");
@@ -225,7 +342,8 @@ export function formatInbox(command: InboxCommand, result: unknown): string {
 		case "inbox": {
 			const inbox = result as Inbox;
 			const items = inbox.items.flatMap(itemLines);
-			const filtered = command.cursor || command.item || command.repo || command.search;
+			const filtered =
+				command.category || command.cursor || command.item || command.repo || command.search;
 			const empty =
 				items.length === 0
 					? [
@@ -250,7 +368,9 @@ export function formatInbox(command: InboxCommand, result: unknown): string {
 							`${r.status} · ${r.repo} · ${r.title} · ${Math.max(0, Math.floor(((r.endedAt ?? inbox.asOf ?? Date.now()) - r.startedAt) / MS))}s · ${formatSpend(r.usd)} · ${r.nextAction}`,
 					)
 				: [];
-			return [...items, ...empty, ...cut, statsLine(inbox), ...runs].join("\n");
+			return [...items, ...empty, ...cut, statsLine(inbox), ...runs, ...briefingLines(inbox)].join(
+				"\n",
+			);
 		}
 		case "inbox.answer": {
 			const { answered, failed, results } = result as InboxAnswered;

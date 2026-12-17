@@ -48,7 +48,7 @@ export interface AdminOverview {
 
 export type AdminFeedbackTopic = "idea" | "bug" | "pricing" | "other";
 
-/** GET /admin/inbox (convex/admin/inboxValidators.ts). */
+/** GET /admin/inbox. */
 export interface AdminInbox extends AdminReport {
 	topic: AdminFeedbackTopic | null;
 	unhandled: { count: number; stale: number; staleHours: number; truncated: boolean };
@@ -95,7 +95,7 @@ interface AdminRevenueSubscription {
 	since: number;
 }
 
-/** GET /admin/revenue (convex/admin/revenueValidators.ts). The CLI prints a summary. */
+/** GET /admin/revenue. The CLI prints a summary. */
 export interface AdminRevenue extends AdminReport {
 	windowDays: number;
 	billing: { configured: boolean; testMode: boolean; dashboardUrl: string };
@@ -148,7 +148,7 @@ export interface AdminRevenue extends AdminReport {
 	disputes: { open: number; rows: { login: string | null; charges: number }[] };
 }
 
-/** One review round as GET /admin/reviews lists it (convex/admin/reviewValidators.ts). */
+/** One review round as GET /admin/reviews lists it. */
 export interface AdminReviewRound {
 	sessionId: string;
 	login: string | null;
@@ -204,7 +204,7 @@ export interface AdminReviews extends AdminReport {
 	seatProblems: AdminSeatProblems;
 }
 
-/** GET /admin/repos (convex/admin/repoValidators.ts). The CLI prints a summary. */
+/** GET /admin/repos. The CLI prints a summary. */
 export interface AdminRepos extends AdminReport {
 	counts: {
 		total: number;

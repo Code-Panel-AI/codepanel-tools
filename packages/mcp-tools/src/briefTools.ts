@@ -9,7 +9,7 @@ import { repo, tool } from "./define";
 
 export const LOCAL_REVIEW_TOOL = "submit_local_review";
 
-/** Mirrors convex/lib/localReview.ts: refused past this many; the 50 most severe are kept. */
+/** Refused past this many; the 50 most severe are kept. */
 export const MAX_SUBMITTED_LOCAL_FINDINGS = 200;
 
 const localFinding = z.object({

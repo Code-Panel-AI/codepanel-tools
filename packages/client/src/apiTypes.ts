@@ -5,6 +5,7 @@
  * public codepanel-tools copy takes this file as it is (tools/export).
  */
 
+import type { LiveOrder, LiveStatus, TaskStatus } from "./agentLiterals";
 import type {
 	CloudMachineProvider,
 	DeviceHardware,
@@ -23,7 +24,7 @@ import type {
 	REQUEST_STATES,
 } from "./reviewLiterals";
 import type { RunRefusal } from "./runLiterals";
-import type { AskKind } from "./sessionLiterals";
+import type { AskKind, TicketInboxReason } from "./sessionLiterals";
 
 /**
  * A permission a run was refused, as the engine decided it: not the agent's
@@ -1916,6 +1917,7 @@ export type MePlan = AccountPlan & {
 
 /** GET /api/v1/billing: the plan, the subscription or comp behind it, and what is for sale. */
 export type BillingState = {
+	creditBalanceUsd?: number;
 	available: boolean;
 	plan: AccountPlan;
 	subscription: {
@@ -1953,6 +1955,10 @@ export type BillingState = {
 };
 
 export type BudgetState = {
+	agentCalls?: {
+		day: { day: string; capUsd: number; usedUsd: number; heldUsd: number; remainingUsd: number };
+		monthly: { heldUsd: number; remainingUsd: number | null };
+	};
 	repo?:
 		| {
 				status: "open" | "unlimited" | "reached" | "uncountable";
@@ -3451,7 +3457,23 @@ export type AgentRecords = {
 };
 
 export type TaskList = {
+	cloudHealth?: {
+		since: number;
+		asOf: number;
+		tasks: number;
+		ended: number;
+		succeeded: number;
+		prs: number;
+		stuck: number;
+		manual: number;
+		usd: number;
+		p95Ms: number | null;
+		successRate: number | null;
+		costPerPrUsd: number | null;
+		nextAction: string;
+	};
 	tasks: {
+		currentRun?: { id: string; status: string; modelId: string; updatedAt: number } | null;
 		trigger: {
 			ruleId: string;
 			ruleName: string | null;
@@ -3523,7 +3545,11 @@ export type CreditsLow = {
 };
 
 export type TaskDetail = {
+	queueAction?: string;
+	retryAfterMs?: number;
 	task: {
+		forks?: { id: string; title: string; status: TaskStatus; forkRunId: string }[];
+		moreForks?: boolean;
 		sessionId?: string;
 		prompt: string;
 		/** Every run so far: model calls on any key plus cloud sandbox time, in USD; absent from older servers. */
@@ -4242,6 +4268,9 @@ export type RunUpdated = {
 	};
 };
 
+export type RunEvidence =
+	import("./api/openapi.gen").paths["/api/v1/tasks/runs/evidence"]["get"]["responses"][200]["content"]["application/json"];
+
 export type RunDetail = {
 	run: {
 		pauseRequestedAt: number | null;
@@ -4274,6 +4303,9 @@ export type RunDetail = {
 		endedAt: number | null;
 		sandbox?:
 			| {
+					workspace?: NonNullable<
+						import("./api/openapi.gen").paths["/api/v1/tasks/get"]["get"]["responses"][200]["content"]["application/json"]["runs"][number]["sandbox"]
+					>["workspace"];
 					destroyFailed?: true | undefined;
 					at: number;
 					usd: number;
@@ -5459,6 +5491,8 @@ export type InboxActivityRow = {
 };
 
 export type Inbox = {
+	category?: typeof import("./sessionLiterals").INBOX_CATEGORIES[number];
+	briefing?: import("./api/openapi.gen").paths["/api/v1/inbox"]["get"]["responses"][200]["content"]["application/json"]["briefing"];
 	activity?: {
 		active: InboxActivityRow[];
 		recent: InboxActivityRow[];
@@ -5467,9 +5501,11 @@ export type Inbox = {
 	};
 	nextCursor?: string | null;
 	totals?: {
+		/** Unfiltered first batch only. Recheck Inbox and tickets at this server epoch ms for claim expiry or an unclaimed ticket reminder. */
+		nextTicketChangeAt?: number;
 		nextDeadlineAt?: number;
 		waiting: number;
-		byProject: { repo: string | null; waiting: number }[];
+		byProject: { repo: string | null; displayRepo?: string; waiting: number }[];
 	};
 	asOf?: number;
 	scoped?: boolean;
@@ -5511,7 +5547,8 @@ export type InboxTicket = {
 	openedBy: string | null;
 	openedVia: string | null;
 	repo: string | null;
-	/** Why an agent passed it to a person; null when it was asked of a person directly. */
+	inboxReason?: TicketInboxReason;
+	/** The escalation message or the reason an agent ticket also reached Inbox. */
 	escalation: string | null;
 	escalatedBy: string | null;
 };
@@ -5542,6 +5579,8 @@ export type Ticket = {
 	/** The agent holding an agents' ticket, until claimedUntil; null when none holds it. */
 	claimedBy: string | null;
 	claimedUntil: number | null;
+	/** Why the ticket is also waiting in the human Inbox at read time. */
+	inboxReason?: TicketInboxReason;
 	escalation: string | null;
 	escalatedBy: string | null;
 	/** What it is about: the run and its task, the interrupt, the pull request, the decision (D4). */
@@ -5617,6 +5656,7 @@ export type InboxDismissed = {
 };
 
 export type Swarms = {
+	nextCursor: string | null;
 	swarms: {
 		status: string;
 		team: string;
@@ -6331,6 +6371,13 @@ export type PresenceState = {
 export type PresenceHost = "session" | "cloud" | "runner";
 
 export type PresencePeer = {
+	/** Earliest matching open request on a waiting run in the live overview. */
+	request?: {
+		interruptId: string;
+		kind: "question" | "permission";
+		summary: string;
+		deadlineAt: number;
+	};
 	/** A session's presence id, or the run's id. */
 	id: string;
 	host: PresenceHost;
@@ -6374,16 +6421,23 @@ export type ProjectActivity = {
 		cloud: number;
 		runner: number;
 		openPrs: number;
+		blockedPrs: number;
 	}[];
 };
 
 export type FleetLive = {
+	status?: LiveStatus;
+	order?: LiveOrder;
 	totalAgents?: number;
+	agentTotals?: { agent: string; count: number }[];
+	agentTotalsLimited?: true;
+	sourceTotals?: { cloud: number; runner: number; session: number };
 	searchLimited?: true;
 	filtered?: true;
 	repos: {
 		repo: string;
 		peers: PresencePeer[];
+		agentMix?: ReturnType<typeof import("./liveNames").agentMix>;
 		overlapCount?: number;
 		overlappingIds?: string[];
 		overlaps: {
@@ -6403,6 +6457,7 @@ export type FleetLive = {
 
 /** One session (GET /api/v1/sessions, /sessions/get), its status from sessionStatus.ts. */
 export type SessionView = {
+	harness?: import("./agentLiterals").Harness;
 	id: string;
 	title: string;
 	repo: string;
