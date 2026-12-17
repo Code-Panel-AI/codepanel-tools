@@ -82,7 +82,7 @@ const NODE_DEVICE_TOOLS = [
 		name: "list_devices",
 		title: "List devices",
 		description:
-			"Use it to inspect the account's connected workstations and Home Lab machines: online status, CPU and active memory load, tracked multi-agent sessions across CodePanel/Claude/Antigravity/Codex, self-healing maintenance history, and Floating Flight Deck visibility. Returns devices (most recently seen first) and online count.",
+			"Use it to inspect the account's connected workstations and Home Lab machines: online status, CPU and active memory load, tracked multi-agent sessions across CodePanel/Claude/Antigravity/Codex, self-healing maintenance history, and floating panel visibility. Returns devices (most recently seen first) and online count.",
 		input: {
 			deviceKey: z
 				.string()

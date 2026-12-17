@@ -21,6 +21,7 @@ import { noExtra, prArg, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
 export type PolicyCommand =
+	| { kind: "policy.security"; repo?: string }
 	| { kind: "policy"; repo: string; refresh: boolean }
 	| { kind: "policy.explain"; repo: string; pr: number; refresh: boolean }
 	| { kind: "policy.backtest"; repo: string; file?: string; days?: number }
@@ -70,12 +71,18 @@ function parseResolveProposal(more: string[], r: FlagReader): PolicyCommand {
 	};
 }
 
+function parseSecurity([name, ...extra]: string[]): PolicyCommand {
+	noExtra(extra);
+	return { kind: "policy.security", repo: name ? repoArg(name) : undefined };
+}
+
 export function parsePolicy(rest: string[], r: FlagReader): PolicyCommand {
 	const [sub, ...more] = rest;
 	if (!sub)
 		throw new UsageError(
-			"expected subcommand: show <repo>, explain <repo>#<pr>, backtest <repo>, break-glass <repo>#<pr> --incident <id>, proposals <repo>, check-baselines <repo>, or resolve-proposal <repo> --proposal <id> --status open|accepted|dismissed",
+			"expected subcommand: security [owner/name], show <repo>, explain <repo>#<pr>, backtest <repo>, break-glass <repo>#<pr> --incident <id>, proposals <repo>, check-baselines <repo>, or resolve-proposal <repo> --proposal <id> --status open|accepted|dismissed",
 		);
+	if (sub === "security") return parseSecurity(more);
 	if (sub === "explain") {
 		const { repo, pr, rest: extra } = prArg(more);
 		noExtra(extra);
@@ -124,6 +131,8 @@ export async function executePolicy(
 	switch (command.kind) {
 		case "policy":
 			return client.getPolicy(command.repo, command.refresh);
+		case "policy.security":
+			return client.getSecurityReport(command.repo);
 		case "policy.explain":
 			return client.getPullPolicy(command.repo, command.pr, command.refresh);
 		case "policy.backtest": {
@@ -167,7 +176,25 @@ function formatProposals(result: PolicyProposalsResponse): string {
 	].join("\n");
 }
 
+function formatSecurity(result: unknown) {
+	const report = result as Awaited<ReturnType<CodePanelClient["getSecurityReport"]>>;
+	const lines = report.repositories.flatMap((r) => [
+		`${r.repo} · ${r.active ? "active" : "inactive"} · policy ${r.policy} · ${r.level} (${r.mode}) · ${r.rules.length} rules · ${r.history.length} events`,
+		...r.pulls.map(
+			(p) =>
+				`  #${p.pr} ${p.headSha.slice(0, 8)} ${p.state} · ${p.open} open · ${p.confirmed} confirmed fixes · ${p.nextAction}`,
+		),
+		...(r.historyTruncated ? ["  Older automation events omitted for this repository."] : []),
+		...(r.truncated ? ["  Older pull requests omitted."] : []),
+		...(!r.pulls.length ? ["  No pull requests in scope."] : []),
+	]);
+
+	if (report.truncated) lines.push("More repositories omitted. Specify owner/name.");
+	return lines.join("\n") || "No repositories connected.";
+}
+
 export function formatPolicy(command: PolicyCommand, result: unknown): string {
+	if (command.kind === "policy.security") return formatSecurity(result);
 	if (command.kind === "policy.explain") {
 		const s = result as PrPolicySummary;
 		return [

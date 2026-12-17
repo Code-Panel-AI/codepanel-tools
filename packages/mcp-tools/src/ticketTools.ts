@@ -16,6 +16,7 @@ import type { Ticket, TicketChange, TicketList } from "../../client/src/apiTypes
 import {
 	ASK_KINDS,
 	TICKET_DETAILS_MAX,
+	TICKET_INBOX_REASONS,
 	TICKET_QUESTION_MAX,
 	TICKET_REPLY_MAX,
 } from "../../client/src/sessionLiterals";
@@ -58,6 +59,12 @@ const ticket = z.object({
 		.string()
 		.nullable()
 		.describe("The agent holding an agents' ticket; null when none holds it or the claim lapsed"),
+	inboxReason: z
+		.enum(TICKET_INBOX_REASONS)
+		.optional()
+		.describe(
+			"Inbox status at read time. Assigned includes self-created tickets for a person. Escalated means an agent passed it to a person. Unclaimed and claim_lapsed keep agent assignment.",
+		),
 	claimedUntil: z
 		.number()
 		.nullable()
@@ -168,19 +175,22 @@ export const TICKET_TOOLS = [
 		name: "list_tickets",
 		title: "List tickets",
 		description:
-			'Use it to find tickets to work: assignee: "agents" lists the questions waiting on the account\'s agents (claim one with claim_ticket, then answer_ticket or escalate_ticket); "person" lists what waits on the owner, as the Inbox shows it: every kind of ask (permissions, questions, stopped runs, decisions, reviews) and agents\' tickets no agent took within 2 hours. kind narrows it to one kind. state open (default, oldest first) or closed (newest first). Read-only. Returns { tickets, cut, nextCursor }. Pass nextCursor as cursor for more matches.',
+			'Use it to find tickets to work: assignee: "agents" lists the questions waiting on the account\'s agents (claim one with claim_ticket, then answer_ticket or escalate_ticket); "person" lists what waits on the owner, as the Inbox shows it: every kind of ask (permissions, questions, stopped runs, decisions, reviews) and agents\' tickets no agent took within 2 hours. kind narrows it to one kind. state open (default, oldest first), closed (latest resolution first) or all (newest creation first). Read-only. Returns { tickets, cut, nextCursor }. Pass nextCursor as cursor for more matches.',
 		input: {
 			assignee: z.enum(["person", "agents"]).optional().describe("Leave out for both"),
-			repo: z.string().optional().describe("Exact repository, owner/name"),
+			repo: z
+				.string()
+				.optional()
+				.describe("Use owner/name for a project or none for tickets without a project."),
 			search: z
 				.string()
 				.optional()
 				.describe(
-					"Up to 16 words and 120 characters. Matches ticket ID, repository, question, details, answer or author.",
+					"Up to 16 words and 120 characters. Use [ticket:UUID] alone for an exact ticket. Otherwise matches ticket ID, repository, question, details, answer or author.",
 				),
 			cursor: z.string().optional().describe("Pass nextCursor with unchanged filters"),
 			kind: z.enum(ASK_KINDS).optional().describe("Leave out for every kind"),
-			state: z.enum(["open", "closed"]).optional(),
+			state: z.enum(["open", "closed", "all"]).optional(),
 			limit: z.number().int().min(1).max(100).optional().describe("Default 50"),
 		},
 		output: { tickets: z.array(ticket), cut: z.boolean(), nextCursor: z.string().nullable() },

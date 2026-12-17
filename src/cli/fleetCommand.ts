@@ -10,28 +10,49 @@ import type { CodePanelClient } from "@codepanel/client/client";
 import { formatSpend } from "@codepanel/client/money";
 import { noExtra } from "./tokens";
 
-export type FleetCommand = { kind: "swarms" };
+export type FleetCommand = {
+	kind: "swarms";
+	repo?: string;
+	search?: string;
+	state?: string;
+	limit?: string;
+	cursor?: string;
+};
 
 /** `positionals` are what follows `swarms`. */
-export function parseSwarms(positionals: string[]): FleetCommand {
+export function parseSwarms(
+	positionals: string[],
+	r: { flag(name: string): string | undefined },
+): FleetCommand {
 	noExtra(positionals);
-	return { kind: "swarms" };
+	return {
+		kind: "swarms",
+		repo: r.flag("repo"),
+		search: r.flag("search"),
+		state: r.flag("state"),
+		limit: r.flag("limit"),
+		cursor: r.flag("cursor"),
+	};
 }
 
-export function executeFleet(_command: FleetCommand, client: CodePanelClient): Promise<unknown> {
-	return client.request<Swarms>("GET", "/fleet/swarms");
+export function executeFleet(command: FleetCommand, client: CodePanelClient): Promise<unknown> {
+	const { repo, search, state, limit, cursor } = command;
+	return client.request<Swarms>("GET", "/fleet/swarms", { repo, search, state, limit, cursor });
 }
 
 type Swarm = Swarms["swarms"][number];
 
 function swarmLine(s: Swarm): string {
-	const state = s.live ? "live" : s.status;
+	const state = s.status;
 	const progress = `${s.merged} merged, ${s.running} running, ${s.failed} failed of ${s.total}`;
 	const spend = `${formatSpend(s.usd)} of ${formatSpend(s.capUsd)}`;
-	return `${s.runId} ${state.padEnd(9)} ${s.team}: ${s.title}; ${progress}; ${spend}`;
+	return `${s.runId} ${state.padEnd(9)} ${s.team} · ${s.repo ?? "No project"} · ${s.title} · ${progress} · ${spend}`;
 }
 
 export function formatFleet(_command: FleetCommand, result: unknown): string {
-	const { swarms } = result as Swarms;
-	return swarms.length === 0 ? "No team runs yet." : swarms.map(swarmLine).join("\n");
+	const { swarms, nextCursor } = result as Swarms;
+	if (!swarms.length) return "No matching team runs.";
+	const lines = swarms.map(swarmLine);
+	if (nextCursor) lines.push(`More team runs with the same filters and --cursor ${nextCursor}`);
+	return lines.join("\n");
 }

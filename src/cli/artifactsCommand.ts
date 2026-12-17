@@ -1,13 +1,6 @@
-/**
- * CLI commands for collaborative design artifacts and repo structural health:
- * - `codepanel artifacts [owner/name] [--status ...] [--kind ...]`
- * - `codepanel artifact <id>`
- * - `codepanel artifact create|update|comment|decompose <file|->`
- * - `codepanel artifact resolve <artifactId> <commentId> [--note ...] [--agent ...]`
- * - `codepanel health <owner/name>`
- */
 import type { CodePanelClient } from "@codepanel/client/client";
 import {
+	type AdmissionRecord,
 	ARTIFACT_KINDS,
 	ARTIFACT_STATUSES,
 	type ArtifactKind,
@@ -21,16 +14,25 @@ import {
 	type DesignArtifactDetail,
 	type DesignArtifactList,
 	decomposeArtifact,
+	type GovernancePreview,
+	type GovernancePreviewArgs,
+	type GovernanceReport,
 	getArtifact,
+	getRepoGovernance,
 	getRepoHealth,
+	getRepoSupervision,
 	listArtifacts,
+	previewGovernance,
 	type RepoHealthReport,
+	refreshAdmission,
 	resolveArtifactComment,
+	type SupervisionReport,
 	type UpdateArtifactArgs,
 	updateArtifact,
 } from "@codepanel/client/designArtifactsClient";
 import { readSource } from "./input";
-import { noExtra, type Reader, repoArg } from "./tokens";
+import { formatAdmission, formatSupervision } from "./supervisionFormat";
+import { noExtra, prArg, type Reader, repoArg } from "./tokens";
 import { UsageError } from "./usageError";
 
 export type ArtifactsCommand =
@@ -47,6 +49,10 @@ export type ArtifactsCommand =
 			agent?: string;
 	  }
 	| { kind: "artifact.decompose"; source: string }
+	| { kind: "governance"; repo: string }
+	| { kind: "governance.preview"; source: string }
+	| { kind: "governance.supervision"; repo: string }
+	| { kind: "governance.refresh"; repo: string; pr: number }
 	| { kind: "health"; repo: string };
 
 function oneOf<T extends string>(value: string, allowed: readonly T[], what: string): T {
@@ -94,6 +100,32 @@ export function parseArtifact(positionals: string[], r: Reader): ArtifactsComman
 	noExtra(rest);
 	if (!sub) throw new UsageError("expected an artifact id or subcommand (see codepanel help)");
 	return { kind: "artifact", artifactId: sub };
+}
+
+export function parseGovernance(positionals: string[]): ArtifactsCommand {
+	const [target, ...rest] = positionals;
+	if (target === "supervision") {
+		const [repo, ...extra] = rest;
+		noExtra(extra);
+		return { kind: "governance.supervision", repo: repoArg(repo) };
+	}
+	if (target === "refresh") {
+		const { repo, pr, rest: extra } = prArg(rest);
+		noExtra(extra);
+		return { kind: "governance.refresh", repo, pr };
+	}
+	if (target === "preview") {
+		const [source, ...extra] = rest;
+		noExtra(extra);
+		if (!source) throw new UsageError("expected a JSON file path, or - for stdin");
+		return { kind: "governance.preview", source };
+	}
+	noExtra(rest);
+	if (!target)
+		throw new UsageError(
+			"expected <owner/name>, preview <file|->, supervision <owner/name> or refresh <owner/name#pr>",
+		);
+	return { kind: "governance", repo: repoArg(target) };
 }
 
 export function parseHealth(positionals: string[]): ArtifactsCommand {
@@ -144,28 +176,50 @@ export async function executeArtifacts(
 				client,
 				await readJsonFile<DecomposeArtifactArgs>(cmd.source, signal),
 			);
+		case "governance":
+			return getRepoGovernance(client, cmd.repo);
+		case "governance.supervision":
+			return getRepoSupervision(client, cmd.repo);
+		case "governance.refresh":
+			return refreshAdmission(client, cmd.repo, cmd.pr);
+		case "governance.preview":
+			return previewGovernance(
+				client,
+				await readJsonFile<GovernancePreviewArgs>(cmd.source, signal),
+			);
 		case "health":
 			return getRepoHealth(client, cmd.repo);
 	}
 }
 
-export function formatArtifacts(cmd: ArtifactsCommand, result: unknown): string {
-	if (cmd.kind === "artifacts") {
-		const { artifacts } = result as DesignArtifactList;
-		if (artifacts.length === 0) return "No design artifacts yet.";
-		return artifacts
-			.map((a) => {
-				const flags = [
-					a.openObjections > 0 ? `${a.openObjections} objection(s)` : null,
-					a.driftedTickets > 0 ? `${a.driftedTickets} drifted` : null,
-					`${a.ticketCount} ticket(s)`,
-				]
-					.filter(Boolean)
-					.join(", ");
-				return `${a.artifactId}  ${a.kind} v${a.version} [${a.status}]  ${a.title} (${flags})`;
-			})
-			.join("\n");
+function formatGovernanceDecision(item: GovernancePreview): string {
+	const lines = [`${item.decision.toUpperCase()} [${item.code}] ${item.reason}`];
+	if (item.taskId) lines.push(`  Task: ${item.taskId}`);
+	if (item.paths.length) lines.push(`  Paths: ${item.paths.join(", ")}`);
+	lines.push(`  Next: ${item.nextAction}`);
+	return lines.join("\n");
+}
+
+function formatGovernanceReport(report: GovernanceReport): string {
+	const lines = [`${report.repo} · ${report.mode} · PR observations only`];
+	if (!report.observations.length) lines.push("No open pull requests recorded.");
+	for (const item of report.observations) {
+		lines.push(
+			`#${item.prNumber} ${item.title} (${item.headSha.slice(0, 12)})`,
+			formatGovernanceDecision(item),
+		);
 	}
+	if (report.truncated) lines.push("Partial report. More pull requests may exist.");
+	return lines.join("\n");
+}
+
+export function formatArtifacts(cmd: ArtifactsCommand, result: unknown): string {
+	if (cmd.kind === "governance.supervision") return formatSupervision(result as SupervisionReport);
+	if (cmd.kind === "governance.refresh") return formatAdmission(result as AdmissionRecord);
+	if (cmd.kind === "governance") return formatGovernanceReport(result as GovernanceReport);
+	if (cmd.kind === "governance.preview")
+		return formatGovernanceDecision(result as GovernancePreview);
+	if (cmd.kind === "artifacts") return formatList(result as DesignArtifactList);
 	if (cmd.kind === "artifact.decompose") {
 		const r = result as DecomposeArtifactResult;
 		const lines = [r.nextAction];
@@ -196,4 +250,20 @@ export function formatArtifacts(cmd: ArtifactsCommand, result: unknown): string 
 		`Next: ${a.nextAction.action} — ${a.nextAction.reason}`,
 	];
 	return lines.join("\n");
+}
+
+function formatList({ artifacts }: DesignArtifactList): string {
+	if (artifacts.length === 0) return "No design artifacts yet.";
+	return artifacts
+		.map((a) => {
+			const flags = [
+				a.openObjections > 0 ? `${a.openObjections} objection(s)` : null,
+				a.driftedTickets > 0 ? `${a.driftedTickets} drifted` : null,
+				`${a.ticketCount} ticket(s)`,
+			]
+				.filter(Boolean)
+				.join(", ");
+			return `${a.artifactId}  ${a.kind} v${a.version} [${a.status}]  ${a.title} (${flags})`;
+		})
+		.join("\n");
 }

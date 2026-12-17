@@ -1,10 +1,9 @@
 /**
- * Waiting out a 429 from /api/v1. The server counts a call against the
- * token's limit (RATE_LIMITS in convex/lib/rateLimit.ts) before the route
- * runs, so a refused call did nothing and the same call can be made again
- * once the window has room. The client retries only calls that are safe to
- * repeat (CodePanelClient.request), and never for longer than `maxWaitMs`,
- * so an interactive caller still hears about a limit it keeps hitting.
+ * Waiting out a 429 from /api/v1. The server counts a call against the token's limit
+ * before the route runs, so a refused call did nothing and the same call can be made
+ * again once the window has room. The client retries only calls that are safe to
+ * repeat (CodePanelClient.request), and never for longer than `maxWaitMs`, so an
+ * interactive caller still hears about a limit it keeps hitting.
  */
 
 export interface RateLimitRetry {

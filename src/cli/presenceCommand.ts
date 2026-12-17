@@ -10,6 +10,9 @@
  * MCP server does, and prints the other live agents and the files you both
  * change.
  */
+
+import { PRESENCE_LIMITS } from "@codepanel/client/agentLimits";
+import { LIVE_ORDERS, LIVE_STATUSES } from "@codepanel/client/agentLiterals";
 import type {
 	FleetLive,
 	PresencePeer,
@@ -17,6 +20,7 @@ import type {
 	ProjectActivity,
 } from "@codepanel/client/apiTypes";
 import type { CodePanelClient } from "@codepanel/client/client";
+import { agentMix } from "@codepanel/client/liveNames";
 import { listLiveAgents, listProjects, sendHeartbeat } from "@codepanel/client/presenceClient";
 import { derivedSessionKey } from "@codepanel/mcp-tools/presenceTools";
 import { collectGitState, type GitRunner, gitRunner } from "../mcp/presenceGit";
@@ -28,6 +32,9 @@ export type PresenceCommand = {
 	kind: "presence";
 	/** `codepanel peers`: list the account's live agents, sending no heartbeat. */
 	list?: true;
+	status?: FleetLive["status"];
+	order?: FleetLive["order"];
+	names?: "omit";
 	projects?: true;
 	search?: string;
 	host?: string;
@@ -65,9 +72,25 @@ export function parsePresence(positionals: string[], r: FlagReader): PresenceCom
 export function parsePeers(positionals: string[], r: FlagReader): PresenceCommand {
 	noExtra(positionals);
 	const repo = r.flag("repo");
+	const requestedStatus = r.flag("status");
+	const status = LIVE_STATUSES.find((value) => value === requestedStatus);
+	if (requestedStatus !== undefined && !status)
+		throw new UsageError(
+			"Use --status waiting, question or permission, or omit it for all live agents.",
+		);
+	const requested = r.flag("order");
+	const order = LIVE_ORDERS.find((value) => value === requested);
+	if (requested !== undefined && !order)
+		throw new UsageError("Use --order recent, waiting, deadline, longest or quietest.");
+	const names = r.flag("names");
+	if (names !== undefined && names !== "omit")
+		throw new UsageError("Use --names omit or leave --names out.");
 	return {
 		kind: "presence",
 		list: true,
+		status,
+		order,
+		names,
 		search: r.flag("search"),
 		host: r.flag("host"),
 		agent: r.flag("agent"),
@@ -85,6 +108,9 @@ export async function executePresence(
 		return {
 			live: await listLiveAgents(client, command.repo, {
 				agent: command.agent,
+				status: command.status,
+				order: command.order,
+				names: command.names,
 				host: command.host,
 				search: command.search,
 			}),
@@ -110,7 +136,7 @@ export async function executePresence(
 	return { view, attention: peersBlock(view, state) };
 }
 
-const HOST_LABEL = { session: "session", cloud: "cloud run", runner: "runner run" } as const;
+const HOST_LABEL = { session: "session", cloud: "cloud run", runner: "local run" } as const;
 
 /** Seconds as the largest whole unit: a run can have been seen days ago, a session only minutes. */
 function seenAgo(seconds: number): string {
@@ -125,20 +151,75 @@ function seenAgo(seconds: number): string {
 
 function peerLine(p: PresencePeer): string {
 	const where = `${HOST_LABEL[p.host]} · ${p.id}${p.branch ? ` on ${p.branch}` : ""}`;
-	const what = [p.ticket ? `ticket ${p.ticket}` : null, p.intent ? `intent: ${p.intent}` : null]
+	const what = [
+		p.status === "waiting" ? "waiting on you" : null,
+		p.ticket ? `ticket ${p.ticket}` : null,
+		p.intent ? `intent: ${p.intent}` : null,
+	]
 		.filter(Boolean)
 		.join(", ");
-	return `  ${p.agent} (${where}): ${p.fileCount} file(s), seen ${seenAgo(p.secondsSinceSeen)}${what ? ` (${what})` : ""}`;
+	const ask = p.request;
+	const detail = ask
+		? ` · ${ask.kind} ${ask.interruptId} (until ${new Date(ask.deadlineAt).toISOString()}): ${ask.summary}`
+		: "";
+	return `  ${p.agent} (${where}): ${p.fileCount} file(s), seen ${seenAgo(p.secondsSinceSeen)}${what ? ` (${what})` : ""}${detail}`.replace(
+		/[\p{Cc}\p{Zl}\p{Zp}]/gu,
+		" ",
+	);
+}
+
+function projectCounts(repo: FleetLive["repos"][number]) {
+	const { top, other } = repo.agentMix ?? agentMix(repo.peers);
+	const parts = top.map(({ agent, count }) => `${agent} (${count})`);
+	if (other) parts.push(`Other (${other})`);
+	return `  Shown agents: ${parts.join(" · ")}`.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+}
+
+function emptyLive(status: FleetLive["status"]) {
+	if (status === "permission") return "No matching open permission requests.";
+	if (status === "question") return "No matching open questions.";
+	return status ? "No matching runs waiting on you." : "No matching live agents.";
 }
 
 function formatLive(live: FleetLive): string {
-	if (!live.repos.length && !live.truncated && !live.searchLimited)
-		return live.filtered ? "No matching live agents." : "No agents reporting here.";
-	const lines = [
-		`${live.agents}${live.totalAgents == null ? "" : ` of ${live.totalAgents}`} live agent(s), ${live.overlapCount} overlap(s).`,
-	];
+	if (!live.repos.length && !live.truncated && !live.searchLimited && !live.totalAgents)
+		return live.filtered ? emptyLive(live.status) : "No agents reporting here.";
+	const lines: string[] = [];
+	if (!live.agents && live.filtered && !live.searchLimited) {
+		lines.push(emptyLive(live.status));
+	} else {
+		lines.push(
+			`${live.agents}${live.totalAgents == null || live.totalAgents === live.agents ? "" : ` of ${live.totalAgents}`} live agent(s), ${live.overlapCount} overlap(s).`,
+		);
+		if (live.status === "question") lines.push("Only runs with open questions.");
+		else if (live.status === "permission") lines.push("Only runs with open permission requests.");
+		else if (live.status) lines.push("Only runs waiting on you.");
+		else if (live.order === "waiting") lines.push("Runs waiting on you first by project.");
+		if (live.order === "deadline") lines.push("Earliest matching request first by project.");
+		if (live.order === "longest") lines.push("Longest running first by project.");
+		if (live.order === "quietest") lines.push("Least recent report first by project.");
+	}
+	if (live.sourceTotals) {
+		const { cloud, runner, session } = live.sourceTotals;
+		lines.push(`Before filters: ${cloud} cloud · ${runner} local · ${session} external`);
+	}
+	if (live.agentTotals?.length) {
+		const names = live.agentTotals.map(({ agent, count }) => `${agent} (${count})`);
+		lines.push(`Agents before filters: ${names.join(" · ")}`);
+		if (live.agentTotalsLimited)
+			lines.push(`Top ${PRESENCE_LIMITS.liveNames} names shown. Narrow by project or use --agent.`);
+	}
 	for (const r of live.repos) {
-		lines.push(`${r.repo}:`, ...r.peers.map(peerLine));
+		const waiting = r.peers.filter((peer) => peer.status === "waiting").length;
+		lines.push(
+			waiting ? `${r.repo} · ${waiting} waiting on you:` : `${r.repo}:`,
+			projectCounts(r),
+			...r.peers.map((p) =>
+				live.order === "longest"
+					? `${peerLine(p)} · started ${new Date(p.startedAt).toISOString()}`
+					: peerLine(p),
+			),
+		);
 		if (r.overlappingIds)
 			lines.push(
 				`  Showing ${r.overlaps.length} of ${r.overlapCount} overlaps. Narrow the search for details.`,
@@ -149,9 +230,13 @@ function formatLive(live: FleetLive): string {
 			);
 	}
 	if (live.searchLimited)
-		lines.push("Searched the latest 1,024 sessions and 1,024 runs. Narrow by project.");
+		lines.push(
+			`Searched up to ${PRESENCE_LIMITS.searchWindow.toLocaleString("en-US")} sessions and as many runs after filters. Narrow by project, source or agent.`,
+		);
 	if (live.truncated)
-		lines.push("Partial activity. Narrow by project to check for additional overlaps.");
+		lines.push(
+			"Partial activity. Waiting counts cover shown runs. Narrow by project to check for more runs and overlaps.",
+		);
 	lines.push(`nextAction: ${live.nextAction}.`);
 	return lines.join("\n");
 }
@@ -162,7 +247,7 @@ export function formatPresence(result: PresenceResult): string {
 			result.projects
 				.map(
 					(p) =>
-						`${p.fullName}  ${p.sessions} sessions  ${p.cloud} cloud  ${p.runner} local  ${p.openPrs} open PRs`,
+						`${p.fullName}  ${p.sessions} sessions  ${p.cloud} cloud  ${p.runner} local  ${p.openPrs} open PRs${p.blockedPrs === undefined ? "" : ` (${p.blockedPrs} blocked)`}`,
 				)
 				.join("\n") || "No connected projects."
 		);

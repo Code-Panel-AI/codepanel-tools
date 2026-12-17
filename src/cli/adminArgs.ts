@@ -10,7 +10,7 @@ import { type PeopleCommand, parsePeople } from "./adminPeopleArgs";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
 
-/** The server's MAX_PURCHASE_LIMIT_USD; the CLI imports no runtime code from convex/. */
+/** The server's MAX_PURCHASE_LIMIT_USD. */
 const MAX_PURCHASE_LIMIT_USD = 25_000;
 
 export type AdminReportName =

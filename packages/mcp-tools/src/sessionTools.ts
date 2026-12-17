@@ -6,7 +6,7 @@
  */
 
 import { z } from "zod";
-import { type ReviewFeed, reviewList } from "../../client/src/reviewList";
+import { REVIEW_VIEWS, type ReviewFeed, reviewList } from "../../client/src/reviewList";
 import { SESSION_PLACES } from "../../client/src/sessionLiterals";
 import { SESSION_GROUPS } from "../../client/src/sessionStatus";
 import { READ_RECOVERY } from "./agentAppRecovery";
@@ -31,8 +31,9 @@ export const SESSION_TOOLS = [
 		name: "list_reviews",
 		title: "Search reviews",
 		description:
-			"Use up to 16 words to find the latest review per pull request and individual manual rounds by title, #number, author or repository. Includes gate, open finding counts and escalation. Pass nextCursor as cursor with the same filters for older results.",
+			"Use up to 16 words to find the latest review per pull request and individual manual rounds by title, #number, author or repository. Use view open for open PRs or blocked for open PRs whose current head fails the CodePanel gate. Includes gate, open finding counts and escalation. Pass nextCursor as cursor with the same filters for older results.",
 		input: {
+			view: z.enum(REVIEW_VIEWS).optional(),
 			repo: repo.optional(),
 			search: z.string().max(120).optional(),
 			cursor: pageInput.cursor,
@@ -40,7 +41,12 @@ export const SESSION_TOOLS = [
 		writes: false,
 		recover: READ_RECOVERY,
 		run: async (c, args) =>
-			reviewList(await c.request<ReviewFeed>("GET", "/reviews/feed", { ...args, view: "latest" })),
+			reviewList(
+				await c.request<ReviewFeed>("GET", "/reviews/feed", {
+					...args,
+					view: args.view ?? "latest",
+				}),
+			),
 	}),
 	tool({
 		name: "list_sessions",

@@ -43,9 +43,20 @@ export const listPeers = (c: CodePanelClient, args: ListPeersArgs) =>
 export async function listLiveAgents(
 	c: CodePanelClient,
 	repo?: string,
-	filters: { agent?: string; host?: string; search?: string } = {},
+	filters: {
+		status?: FleetLive["status"];
+		order?: FleetLive["order"];
+		names?: "omit";
+		agent?: string;
+		host?: string;
+		search?: string;
+	} = {},
 ) {
 	const live = await c.request<FleetLive>("GET", "/fleet/live", { repo, ...filters });
+	if (filters.status && live.status !== filters.status)
+		throw new Error("This server cannot filter waiting runs. Update the server and retry.");
+	if (filters.order && live.order !== filters.order)
+		throw new Error("This server cannot order live agents. Update the server or omit order.");
 	if ((filters.agent || filters.host || filters.search?.trim()) && !live.filtered)
 		throw new Error("This server cannot filter live agents. Update the server and retry.");
 	return live;

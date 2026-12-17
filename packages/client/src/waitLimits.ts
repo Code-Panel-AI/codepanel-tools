@@ -1,6 +1,5 @@
 /*
- * Kept apart from waitMessages.ts, whose client types reach Convex's, so the
- * API Worker can read the cap (convex/lib/reviewTiming.ts) without them.
+ * Keep the API Worker's wait cap independent of client message formatting.
  */
 
 /**

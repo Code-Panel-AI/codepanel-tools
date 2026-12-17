@@ -1,7 +1,6 @@
 /**
- * The outputSchemas of the team and key-order tools, as zod shapes, and the
- * compact team view. Each mirrors its Convex validator
- * (autopilot/teamView.ts, autopilot/keyOrder.ts); the SDK checks every
+ * The outputSchemas of the team and key-order tools, as zod shapes, and the compact
+ * team view. Each mirrors the corresponding API response; the SDK checks every
  * structuredContent against them, so a response that drifts fails a test.
  */
 import { z } from "zod";

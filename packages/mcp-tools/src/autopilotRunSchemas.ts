@@ -13,10 +13,10 @@ import {
 	RUN_MESSAGE_STATUSES,
 	RUN_MODES,
 	SUBTASK_REVIEW_VERDICTS,
+	TASK_HOSTS,
 	TASK_STATUSES,
 } from "../../client/src/agentLiterals";
 import type { TaskDetail, TaskList } from "../../client/src/apiTypes";
-import { CLOUD_MACHINE_PROVIDERS } from "../../client/src/machines";
 import {
 	RUN_ACTION_KINDS,
 	RUN_DECIDERS,
@@ -24,6 +24,7 @@ import {
 	RUN_STATUSES,
 } from "../../client/src/runLiterals";
 import { pick } from "./listPage";
+import { sandboxView } from "./sandboxView";
 import { routeOf } from "./taskRouted";
 
 const nullableNumber = z.number().nullable();
@@ -44,10 +45,15 @@ export const taskView = z.looseObject({
 
 /** A task in a list or a run's detail: compact unless detail adds the rest of taskView. */
 export const taskItem = z.looseObject({
+	currentRun: z
+		.object({ id: z.string(), status: z.string(), modelId: z.string(), updatedAt: z.number() })
+		.nullable()
+		.optional(),
 	id: z.string(),
 	repo: z.string().nullable(),
 	title: z.string(),
 	status: z.enum(TASK_STATUSES),
+	host: z.enum(TASK_HOSTS).optional(),
 	agentName: z.string().nullable().optional().describe("Compact view: the coding agent's name"),
 	runCount: z.number().optional(),
 	usd: z.number().optional(),
@@ -72,24 +78,6 @@ const publishView = z
 	);
 
 /** A cloud run's sandbox and its cost (packages/protocol runSandboxSchema). */
-const sandboxView = z
-	.object({
-		instance: z.string().describe("Machine size"),
-		provider: z.enum(CLOUD_MACHINE_PROVIDERS).optional(),
-		awakeMs: z.number().describe("Time the sandbox was awake, billed for memory and disk"),
-		busyMs: z.number().describe("Time a tool kept it busy, the ceiling on its billed CPU"),
-		wakes: z.number().describe("Machine starts including the first wake"),
-		usd: z.number().describe("Estimated provider cost in USD, before allowances"),
-		destroyFailed: z
-			.literal(true)
-			.optional()
-			.describe("The container could not be stopped at the run's end"),
-		at: z.number(),
-	})
-	.describe(
-		"A cloud run's sandbox and its cost, apart from the run's model spend; null for a run that had none",
-	);
-
 const networkView = z
 	.object({
 		access: z.enum(["open", "closed"]),
@@ -353,7 +341,15 @@ type TaskFull = TaskList["tasks"][number];
 type RunFull = TaskDetail["runs"][number];
 
 const TASK_BRIEF = ["id", "repo", "title", "status"] as const;
-const TASK_COMPACT = [...TASK_BRIEF, "runCount", "usd", "createdAt", "endedAt"] as const;
+const TASK_COMPACT = [
+	...TASK_BRIEF,
+	"currentRun",
+	"host",
+	"runCount",
+	"usd",
+	"createdAt",
+	"endedAt",
+] as const;
 const RUN_COMPACT = [
 	"id",
 	"attempt",

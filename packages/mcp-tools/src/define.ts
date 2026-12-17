@@ -133,7 +133,7 @@ export interface ToolContext {
 	decorate?: (result: unknown) => unknown;
 	/**
 	 * The runner on this machine, from the stdio server only: the hosted
-	 * server runs in Convex, which has no file system or loopback to reach one.
+	 * server has no access to this machine's local runner.
 	 */
 	localRunner?: LocalRunnerPort;
 }

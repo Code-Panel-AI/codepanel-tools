@@ -2,7 +2,7 @@ import createClient, { type Client } from "openapi-fetch";
 import type { paths } from "./openapi.gen";
 
 /**
- * The typed client for the Postgres API (docs/stack-plan.md, One project):
+ * The typed client for the Postgres API (docs/archive/stack-plan.md, One project):
  * every path, query, body and answer typed from the OpenAPI document the API
  * serves, through openapi-fetch. One client for the web app, desktop, CLI and
  * MCP; each passes its own base URL and, outside a browser, its token.

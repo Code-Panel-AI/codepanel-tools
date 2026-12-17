@@ -78,6 +78,7 @@ interface DelegateInput {
 	machine?: MachineRequest;
 	tier?: HandoffTier;
 	model?: string;
+	forkRunId?: string;
 	baseBranch?: string;
 	context?: string;
 	files?: string[];
@@ -119,6 +120,7 @@ function parseDelegate(first: string | undefined, rest: string[], r: FlagReader)
 		host: "cloud" as const,
 		tier: model ? undefined : (tier ?? "economy"),
 		model: model || undefined,
+		forkRunId: r.flag("fork-run"),
 		baseBranch: r.flag("base-branch"),
 		machine: machineFlags(r),
 		context: r.flag("context"),
@@ -294,7 +296,7 @@ function costLine(cost: NonNullable<TaskDetail["task"]["cost"]>): string {
 	return `${taskUsd(cost.totalUsd)} estimated: ${taskUsd(cost.modelUsd)} model, ${taskUsd(cost.sandboxUsd)} machine`;
 }
 
-function taskDetailLine({ task, runs }: TaskDetail): string {
+function taskDetailLine({ task, runs, retryAfterMs, queueAction }: TaskDetail): string {
 	const from = task.origin ? `, from ${task.origin}` : "";
 	const head = `${task.id} ${task.status} on ${task.repo ?? "a removed repository"}: ${task.title} (${task.cost ? costLine(task.cost) : formatSpend(task.usd)}, ${runs.length} runs${from})`;
 	const contract = [
@@ -317,6 +319,14 @@ function taskDetailLine({ task, runs }: TaskDetail): string {
 		...(task.sessionId ? [`  Session ${task.sessionId}`] : []),
 		...settled,
 		...contractLine,
+		...(queueAction ? [queueAction] : []),
+		...(retryAfterMs === undefined
+			? []
+			: [
+					retryAfterMs > 0
+						? `  Cloud dispatch can be retried in ${Math.ceil(retryAfterMs / 1000)}s.`
+						: `  Still queued. Retry with codepanel task retry ${task.id}`,
+				]),
 		...runs.map(runLine),
 		...reportLines(task),
 	].join("\n");

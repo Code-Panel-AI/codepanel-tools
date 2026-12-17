@@ -1,6 +1,6 @@
 /**
- * The author agent's handoff: what it tells the reviewers of its own pull
- * request before they read it (convex/lib/handoff.ts).
+ * The author agent's handoff: what it tells the reviewers of its own pull request
+ * before they read it.
  */
 import { z } from "zod";
 import { steerAfterHandoff } from "../../client/src/steer";
@@ -8,7 +8,7 @@ import { pr, repo, tool } from "./define";
 
 export const HANDOFF_TOOL = "submit_handoff";
 
-/** The longest handoff kept whole. Mirrors MAX_HANDOFF_CHARS in convex/lib/handoff.ts. */
+/** The longest handoff kept whole. Mirrors MAX_HANDOFF_CHARS. */
 const MAX_HANDOFF_CHARS = 6_000;
 
 export const HANDOFF_TOOLS = [

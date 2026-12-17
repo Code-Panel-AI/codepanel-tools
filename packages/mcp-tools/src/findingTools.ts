@@ -38,7 +38,7 @@ function hasSteer(value: unknown): value is { steer: string } {
 }
 
 const RATE_TOOL = "rate_finding";
-/** As many as one /feedback comment takes (MAX_FEEDBACK_LINES in convex/lib/feedbackComment.ts). */
+/** As many as one /feedback comment takes. */
 const MAX_BATCH_RATINGS = 50;
 const DISMISS_TOOL = "dismiss_finding";
 const REOPEN_TOOL = "reopen_finding";

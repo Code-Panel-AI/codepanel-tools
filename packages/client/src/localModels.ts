@@ -1,11 +1,11 @@
 /**
- * Models served on the owner's own machine (step 13b on #516): Ollama, LM
- * Studio, llama.cpp's server and MLX's, each found by a probe of its
- * default port on 127.0.0.1 (packages/client/src/localModelProbe.ts). They cost $0
- * and never go through the cloud proxy: the local runner calls them on
- * loopback (packages/agent/src/loop/localModel.ts). A coding agent names one as
- * provider `local` and model `<server>/<model>`, for example
- * `ollama/qwen3-coder:30b`. Pure, so the runner, the CLI and Convex share it.
+ * Models served on the owner's own machine (step 13b on #516): Ollama, LM Studio,
+ * llama.cpp's server and MLX's, each found by a probe of its default port on
+ * 127.0.0.1 (packages/client/src/localModelProbe.ts). They cost $0 and never go
+ * through the cloud proxy: the local runner calls them on loopback
+ * (packages/agent/src/loop/localModel.ts). A coding agent names one as provider
+ * `local` and model `<server>/<model>`, for example `ollama/qwen3-coder:30b`. Pure,
+ * so the runner, the CLI and the API share it.
  */
 
 export const LOCAL_PROVIDER = "local";

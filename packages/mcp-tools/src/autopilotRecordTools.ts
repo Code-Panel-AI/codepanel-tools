@@ -1,7 +1,7 @@
 /**
  * Coding agents' records (GET /autopilot/records): how the pull requests
  * each agent worked went under review, compact by default and a page of
- * agents at a time. The output schema mirrors convex/lib/agentRecordPage.ts,
+ * agents at a time. The output schema mirrors the agent record response,
  * field for field (autopilotRecordSchema.backend.test.ts), and the conformance
  * test (autopilotRecordTools.backend.test.ts) has the MCP SDK
  * check a real response against it.

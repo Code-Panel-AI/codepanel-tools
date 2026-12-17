@@ -1,7 +1,7 @@
 /**
- * The minimum sample before a figure of a record means much, and the shape of
- * a figure. Shared by the review record (convex/lib/agentRecord.ts) and the
- * run record (packages/agent/src/run/runRecord.ts).
+ * The minimum sample before a figure of a record means much, and the shape of a
+ * figure. Shared by the review record and the run record
+ * (packages/agent/src/run/runRecord.ts).
  */
 
 /** The minimum findings answered before a finding share is more than an anecdote. */

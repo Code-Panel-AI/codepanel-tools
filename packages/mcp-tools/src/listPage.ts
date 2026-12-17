@@ -37,7 +37,7 @@ export function detailInput(adds: string) {
 	return z.boolean().optional().describe(`Add ${adds}; compact without it`);
 }
 
-// btoa and atob, not Buffer: the hosted /mcp runs these tools in Convex's runtime, which has no Buffer. Ids are ASCII.
+// btoa and atob, not Buffer: the hosted /mcp also runs these tools in a Worker. Ids are ASCII.
 function encode(after: string): string {
 	return btoa(JSON.stringify({ after })).replaceAll("+", "-").replaceAll("/", "_");
 }

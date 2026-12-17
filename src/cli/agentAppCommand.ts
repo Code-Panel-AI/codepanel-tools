@@ -3,9 +3,12 @@
  * coding agents, teams, the AI Gateway, the pause, the defaults, the rules), so run.ts hands them
  * over with one check instead of a case per command.
  */
+
+import type { Inbox } from "@codepanel/client/apiTypes";
 import type { CodePanelClient } from "@codepanel/client/client";
 import { type AgentsCommand, executeAgents, formatAgents } from "./agentsCommand";
 import { type AutopilotCommand, executeAutopilot, formatAutopilot } from "./autopilotCommand";
+import { briefingLines } from "./briefingLines";
 import { type CloudSwarmCommand, executeCloudSwarm, formatCloudSwarm } from "./cloudSwarmCommand";
 import type { Command } from "./command";
 import { type DefaultsCommand, executeDefaults, formatDefaults } from "./defaultsCommand";
@@ -138,7 +141,10 @@ export function formatAgentApp(command: AgentAppCommand, result: unknown): strin
 	if (isAgents(command.kind)) return formatAgents(command as AgentsCommand, result);
 	if (isGateway(command.kind)) return formatGateway(command as GatewayCommand, result);
 	if (isSetup(command.kind)) return formatSetup(result);
-	if (isInbox(command.kind)) return formatInbox(command as InboxCommand, result);
+	if (isInbox(command.kind)) {
+		const body = formatInbox(command as InboxCommand, result);
+		return command.kind === "inbox" ? [body, ...briefingLines(result as Inbox)].join("\n") : body;
+	}
 	if (command.kind === "swarms") return formatFleet(command, result);
 	if (isAutopilot(command.kind)) return formatAutopilot(command as AutopilotCommand, result);
 	if (isDefaults(command.kind)) return formatDefaults(command as DefaultsCommand, result);

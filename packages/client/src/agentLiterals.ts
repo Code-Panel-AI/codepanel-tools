@@ -1,14 +1,18 @@
 /**
- * The agent app's literal sets, each written once (#510 F4): Convex builds
- * its validators from these, /api/v1 checks input against them, the MCP
+ * The agent app's literal sets, each written once (#510 F4): /api/v1 checks input against them, the MCP
  * tools build their zod enums from them, the CLI and the dashboard list
  * them, and the control engine ranks modes by them. A surface that spells
  * a set out itself fails test/literalSets.test.ts.
  *
  * It lives in packages/client, with no imports, because the public tools copy
- * (tools/export) may not read convex/ or src/, while Convex, the site and
+ * (tools/export) may not import the site or API. The site, API and
  * the control plane all read packages/client.
  */
+
+export const LIVE_STATUSES = ["waiting", "question", "permission"] as const;
+export type LiveStatus = (typeof LIVE_STATUSES)[number];
+export const LIVE_ORDERS = ["recent", "waiting", "deadline", "longest", "quietest"] as const;
+export type LiveOrder = (typeof LIVE_ORDERS)[number];
 
 /** What an agent does in a team. A team has one orchestrator; the rest take subtasks. */
 export const CODING_ROLES = ["orchestrator", "worker", "tester", "fixer", "researcher"] as const;
@@ -27,7 +31,7 @@ export const REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 /**
- * What a team's delegation rule matches on (docs/agent-app-teams.md,
+ * What a team's delegation rule matches on (docs/archive/agent-app-teams.md,
  * "Settings are first-class"): a subtask's write paths, its kind of work,
  * its context size, or its estimated cost.
  */
@@ -39,8 +43,8 @@ export const WORK_KINDS = ["code", "tests", "docs", "fix", "research"] as const;
 export type WorkKind = (typeof WORK_KINDS)[number];
 
 /**
- * What runs a coding agent: CodePanel's own loop, or an external agent CLI
- * the local runner drives headless (convex/lib/agentHarness.ts).
+ * What runs a coding agent: CodePanel's own loop, or an external agent CLI the local
+ * runner drives headless.
  */
 export const HARNESSES = ["codepanel", "claude_code", "codex", "gemini_cli", "opencode"] as const;
 export type Harness = (typeof HARNESSES)[number];
@@ -54,7 +58,7 @@ export const HARNESS_NAMES: Record<Harness, string> = {
 	opencode: "opencode",
 };
 
-/** Where a task stands; the three ended states follow its latest run (convex/lib/agentRunTables.ts). */
+/** Where a task stands; the three ended states follow its latest run. */
 export const TASK_STATUSES = [
 	"queued",
 	"running",
@@ -90,11 +94,10 @@ export const TASK_LANDINGS = ["queued", "auto_merge", "merged", "refused"] as co
 export type TaskLanding = (typeof TASK_LANDINGS)[number];
 
 /**
- * What starts an autopilot rule (convex/lib/autopilotRules.ts): CI failing
- * on the default branch, CI failing on a same-repo pull request, a CodePanel
- * review posting blocking findings, a pull request whose CodePanel findings
- * sat with no push, a Dependabot pull request, an issue given a label, a
- * schedule, or a signed incoming webhook.
+ * What starts an autopilot rule: CI failing on the default branch, CI failing on a
+ * same-repo pull request, a CodePanel review posting blocking findings, a pull
+ * request whose CodePanel findings sat with no push, a Dependabot pull request, an
+ * issue given a label, a schedule, or a signed incoming webhook.
  */
 export const RULE_TRIGGERS = [
 	"ci_failed",
@@ -111,7 +114,7 @@ export type RuleTrigger = (typeof RULE_TRIGGERS)[number];
 /** Where a rule was made, as a task's origin says it: never by another rule. */
 export type RuleCreatedVia = Exclude<TaskOrigin, "rule">;
 
-/** The surfaces a caller names in X-CodePanel-Surface (convex/loop/caller.ts); absent is the API. */
+/** The surfaces a caller names in X-CodePanel-Surface; absent is the API. */
 export type CallerSurface = Extract<RuleCreatedVia, "mcp" | "cli">;
 
 /** Which of a provider's two keys the agent app's model calls try first. */
@@ -228,12 +231,10 @@ export const SPEND_LIMIT_ASKS = [
 export type SpendLimitAsk = (typeof SPEND_LIMIT_ASKS)[number];
 
 /**
- * Ends the server records itself, never a runner: `runner_lost`, a run
- * whose runner stopped answering, which the reaper ended as failed
- * (convex/autopilot/runReaper.ts); `gateway_unreachable`, a run holding
- * production read tools whose AI Gateway could not be reached, which the
- * model proxy ended, since its calls never go direct
- * (convex/agentProxy/runStop.ts).
+ * Ends the server records itself, never a runner: `runner_lost`, a run whose runner
+ * stopped answering, which the reaper ended as failed; `gateway_unreachable`, a run
+ * holding production read tools whose AI Gateway could not be reached, which the
+ * model proxy ended, since its calls never go direct.
  */
 export const SERVER_END_REASONS = ["runner_lost", "gateway_unreachable"] as const;
 
@@ -281,9 +282,9 @@ export const GATEWAY_SPEND_LIMIT_REASON = "gateway_spend_limit";
 export const MAX_CHECK_REPOS = 50;
 
 /**
- * The account's default worker per role (convex/autopilot/agentDefaultsCore.ts):
- * what a new thread starts with, and what swarms will use for their workers,
- * their planner and the step up when a model fails.
+ * The account's default worker per role: what a new thread starts with, and what
+ * swarms will use for their workers, their planner and the step up when a model
+ * fails.
  */
 export const AGENT_DEFAULT_ROLES = ["newThread", "swarmWorker", "planner", "fallback"] as const;
 export type AgentDefaultRole = (typeof AGENT_DEFAULT_ROLES)[number];
@@ -312,9 +313,8 @@ export const DEPENDENCY_MODES = ["auto", "off"] as const;
 export type DependencyMode = (typeof DEPENDENCY_MODES)[number];
 
 /**
- * How a mid-run steering message is delivered (convex/autopilot/runMessages.ts):
- * `steer` prioritizes the message before the next model call; `queue` appends
- * it at the next turn boundary.
+ * How a mid-run steering message is delivered: `steer` prioritizes the message before
+ * the next model call; `queue` appends it at the next turn boundary.
  */
 export const RUN_MESSAGE_MODES = ["steer", "queue"] as const;
 export type RunMessageMode = (typeof RUN_MESSAGE_MODES)[number];

@@ -17,7 +17,7 @@ import type {
 } from "@codepanel/client/apiTypes";
 import type { CodePanelClient } from "@codepanel/client/client";
 import { wakeLocalRunner } from "@codepanel/client/localRunner";
-import { type ReviewFeed, reviewList } from "@codepanel/client/reviewList";
+import { REVIEW_VIEWS, type ReviewFeed, reviewList } from "@codepanel/client/reviewList";
 import { SESSION_PLACES, type SessionPlace } from "@codepanel/client/sessionLiterals";
 import { SESSION_GROUPS, type SessionGroup } from "@codepanel/client/sessionStatus";
 import { noExtra, prNumber, repoArg } from "./tokens";
@@ -30,15 +30,25 @@ interface FlagReader {
 export function parseReviews(positionals: string[], r: FlagReader): SessionCommand {
 	noExtra(positionals);
 	const repo = r.flag("repo");
+	const input = r.flag("view") ?? "latest";
+	const view = REVIEW_VIEWS.find((v) => v === input);
+	if (!view) throw new UsageError("Use --view latest, open or blocked.");
 	return {
 		kind: "reviews",
+		view,
 		repo: repo ? repoArg(repo) : undefined,
 		search: r.flag("search"),
 		cursor: r.flag("cursor"),
 	};
 }
 export type SessionCommand =
-	| { kind: "reviews"; repo?: string; search?: string; cursor?: string }
+	| {
+			kind: "reviews";
+			view: (typeof REVIEW_VIEWS)[number];
+			repo?: string;
+			search?: string;
+			cursor?: string;
+	  }
 	| {
 			kind: "sessions";
 			repo?: string;
@@ -140,9 +150,7 @@ export async function executeSession(
 	switch (command.kind) {
 		case "reviews": {
 			const { kind: _, ...filters } = command;
-			return reviewList(
-				await client.request<ReviewFeed>("GET", "/reviews/feed", { ...filters, view: "latest" }),
-			);
+			return reviewList(await client.request<ReviewFeed>("GET", "/reviews/feed", filters));
 		}
 		case "sessions":
 			return client.request<SessionList>("GET", "/sessions", {

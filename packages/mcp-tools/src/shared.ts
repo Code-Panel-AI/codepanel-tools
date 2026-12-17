@@ -1,6 +1,6 @@
 /**
- * What the stdio server (server.ts) and the remote endpoint (convex/mcp/)
- * both say about themselves and their tools, so the two cannot drift.
+ * What the stdio server (server.ts) and the remote endpoint both say about themselves
+ * and their tools, so the two cannot drift.
  */
 import { z } from "zod";
 import { QUEUED_LIMIT_MINUTES } from "./followTask";

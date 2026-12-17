@@ -1,7 +1,7 @@
 /**
  * `codepanel run get|wait|answer|diff|stop|pause|resume <runId>`: one agent app run, the
  * same calls as the MCP run tools (packages/mcp-tools/src/autopilotRunTools.ts), and
- * `codepanel tasks [--status s] [--repo owner/name]` for the task list.
+ * `codepanel tasks [--host local|cloud] [--status s] [--repo owner/name]` for the task list.
  * `run wait` follows this machine's runner when the run is on it and says
  * where to resume (--after) when it times out.
  */
@@ -13,6 +13,7 @@ import type {
 	ModelSwitched,
 	RunDetail,
 	RunDiff,
+	RunEvidence,
 	RunMessageSent,
 	RunPaused,
 	RunResumed,
@@ -31,7 +32,7 @@ import {
 import { formatSpend } from "@codepanel/client/money";
 import { REPLY_MAX_CHARS } from "@codepanel/client/sessionLiterals";
 import { type WaitRunResult, waitForRun } from "@codepanel/client/waitRun";
-import { problemLines } from "./problemText";
+import { detailText } from "./runDetailText";
 import { noExtra } from "./tokens";
 import { UsageError } from "./usageError";
 
@@ -52,6 +53,7 @@ export type RunCommand =
 			text?: string;
 			agent?: string;
 	  }
+	| { kind: "run.evidence"; runId: string; detail: boolean }
 	| { kind: "run.diff"; runId: string; detail: boolean }
 	| { kind: "run.stop"; runId: string }
 	| { kind: "run.pause"; runId: string }
@@ -67,7 +69,16 @@ export type RunCommand =
 	| { kind: "run.checkpoints"; runId: string }
 	| { kind: "run.rewind"; runId: string; turn: number }
 	| { kind: "run.message"; runId: string; text: string; mode: RunMessageMode }
-	| { kind: "tasks"; status?: string; repo?: string };
+	| {
+			kind: "tasks";
+			cloudHealth?: boolean;
+			search?: string;
+			status?: string;
+			repo?: string;
+			host?: string;
+			limit?: string;
+			cursor?: string;
+	  };
 
 interface FlagReader {
 	flag(name: string): string | undefined;
@@ -167,6 +178,7 @@ export function parseRun(positionals: string[], r: FlagReader): RunCommand {
 	noExtra(rest);
 	switch (verb) {
 		case "get":
+		case "evidence":
 		case "diff":
 			return { kind: `run.${verb}`, runId, detail: r.bool("detail") };
 		case "wait":
@@ -178,14 +190,23 @@ export function parseRun(positionals: string[], r: FlagReader): RunCommand {
 			return { kind: `run.${verb}`, runId };
 		default:
 			throw new UsageError(
-				"expected run get, wait, answer, diff, stop, pause, resume, switch, message, recover, checkpoints or rewind",
+				"expected run get, wait, answer, diff, evidence, stop, pause, resume, switch, message, recover, checkpoints or rewind",
 			);
 	}
 }
 
 export function parseTasks(rest: string[], r: FlagReader): RunCommand {
 	noExtra(rest);
-	return { kind: "tasks", status: r.flag("status"), repo: r.flag("repo") };
+	return {
+		kind: "tasks",
+		cloudHealth: r.bool("cloud-health") || undefined,
+		search: r.flag("search"),
+		status: r.flag("status"),
+		repo: r.flag("repo"),
+		host: r.flag("host"),
+		limit: r.flag("limit"),
+		cursor: r.flag("cursor"),
+	};
 }
 
 /** A runner on this machine reads an answer or a stop now rather than at its next check. */
@@ -200,8 +221,18 @@ export function executeRun(command: RunCommand, client: CodePanelClient): Promis
 	switch (command.kind) {
 		case "tasks":
 			return client.request<TaskList>("GET", "/tasks", {
+				cloudHealth: command.cloudHealth,
+				search: command.search,
 				status: command.status,
+				host: command.host,
+				limit: command.limit,
+				cursor: command.cursor,
 				repo: command.repo,
+			});
+		case "run.evidence":
+			return client.request<RunEvidence>("GET", "/tasks/runs/evidence", {
+				runId: command.runId,
+				detail: command.detail,
 			});
 		case "run.get":
 		case "run.diff": {
@@ -257,52 +288,6 @@ export function executeRun(command: RunCommand, client: CodePanelClient): Promis
 	}
 }
 
-function detailText(d: RunDetail): string {
-	const r = d.run;
-	const head = `${r.id} ${r.status}${r.outcome ? ` (${r.outcome})` : ""} on ${d.task.repo ?? "a removed repository"}: ${d.task.title}`;
-	const waiting = d.waiting.map((i) => `  waiting ${i.interruptId}: ${i.summary}`);
-	const diff = d.diff
-		? [
-				`  diff ${d.diff.branch}: ${d.diff.filesChanged} files, +${d.diff.insertions} -${d.diff.deletions}`,
-			]
-		: [];
-	const problem = r.problem ? problemLines(r.problem, "  ") : [];
-	const rest = [...publishLines(d), ...agentLines(d), ...runnerLine(d)];
-	return [head, ...problem, ...waiting, ...diff, ...rest].join("\n");
-}
-
-/** What the runner's publish step did: the pull request, the branch alone, or why nothing went up. */
-function publishLines(d: RunDetail): string[] {
-	const p = d.run.publish;
-	if (!p) return [];
-	const pr = d.run.prNumber === null ? "" : ` #${d.run.prNumber}`;
-	const what = p.state === "failed" ? "not pushed" : `${p.state.replace(/_/g, " ")}${pr}`;
-	const where = p.prUrl ?? p.branch;
-	const lines = [`  publish ${what}${where === null ? "" : `: ${where}`}`];
-	if (p.reason !== null) lines.push(`    why: ${p.reason}`);
-	if (p.nextAction !== null) lines.push(`    next: ${p.nextAction}`);
-	return lines;
-}
-
-/** A team run's subagents: model and spend, and each review's verdict, cost and why. */
-function agentLines(d: RunDetail): string[] {
-	return d.agents.flatMap((a) => {
-		const line = `  agent ${a.nodeId} ${a.provider}/${a.modelId} ${formatSpend(a.usd)}`;
-		const r = a.review;
-		if (!r) return [line];
-		const why = r.note ? `: ${r.note}` : "";
-		return [line, `    review ${r.verdict} ${formatSpend(r.usd)}${why}`];
-	});
-}
-
-/** Said only while the run is unfinished and its runner has stopped checking in: no one is working it. */
-function runnerLine(d: RunDetail): string[] {
-	if (d.run.endedAt !== null || d.runner.state !== "offline") return [];
-	const seen =
-		d.runner.lastSeenAt === null ? "" : ` since ${new Date(d.runner.lastSeenAt).toISOString()}`;
-	return [`  runner offline${seen}: start the desktop app or \`bun run runner\` to resume`];
-}
-
 function waitText(command: RunCommand & { kind: "run.wait" }, w: WaitRunResult): string {
 	const next =
 		w.reason === "needs_you"
@@ -313,14 +298,37 @@ function waitText(command: RunCommand & { kind: "run.wait" }, w: WaitRunResult):
 	return [detailText(w.detail), next].filter((line) => line !== "").join("\n");
 }
 
+function taskReport(task: TaskList["tasks"][number]) {
+	const run = task.currentRun;
+	if (run === undefined) return "";
+	if (!run) return " · No open run recorded";
+	return ` · Last report: ${run.status} · ${run.modelId} · ${new Date(run.updatedAt).toISOString()} · ${run.id}`;
+}
+
 export function formatRun(command: RunCommand, result: unknown): string {
 	switch (command.kind) {
-		case "tasks":
-			return (result as TaskList).tasks
-				.map((t) => `${t.id} ${t.status.padEnd(9)} ${t.repo ?? "-"}  ${t.title}`)
-				.join("\n");
+		case "tasks": {
+			const { tasks, nextCursor, cloudHealth: h } = result as TaskList;
+			const lines = tasks.map(
+				(t) =>
+					`${t.id} ${t.status.padEnd(9)} ${t.host} ${t.repo ?? "-"}  ${t.title}${taskReport(t)}`,
+			);
+			if (h)
+				lines.unshift(`Cloud · 24h · ${h.succeeded}/${h.ended} ended tasks succeeded · ${h.stuck} queued over 5m (${h.manual} manual) · p95 first claim ${h.p95Ms === null ? "—" : h.p95Ms + "ms"} · ${h.prs} PR tasks · estimated cost per PR ${h.costPerPrUsd === null ? "—" : formatSpend(h.costPerPrUsd)}
+${h.nextAction}`);
+			if (nextCursor) lines.push(`More tasks with the same filters and --cursor ${nextCursor}`);
+			return lines.join("\n") || "No matching tasks.";
+		}
 		case "run.get":
 			return detailText(result as RunDetail);
+		case "run.evidence": {
+			const { evidence, nextAction } = result as RunEvidence;
+			if (!evidence) return nextAction;
+			return [
+				`${evidence.viewport} · ${evidence.result} at step ${evidence.step} · expires ${new Date(evidence.expiresAt).toISOString()}`,
+				command.detail ? "Add --json to include the screenshot and video in base64." : nextAction,
+			].join("\n");
+		}
 		case "run.wait":
 			return waitText(command, result as WaitRunResult);
 		case "run.diff": {

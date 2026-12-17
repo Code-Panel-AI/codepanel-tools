@@ -7,6 +7,7 @@
  */
 
 import { z } from "zod";
+import { TASK_SEARCH_DESCRIPTION } from "../../client/src/agentLimits";
 import { TASK_HOSTS, TASK_STATUSES } from "../../client/src/agentLiterals";
 import type {
 	TaskCancelled,
@@ -47,10 +48,18 @@ export const AUTOPILOT_TASK_TOOLS = [
 		name: "list_tasks",
 		title: "List tasks",
 		description:
-			"Use it to find a task you or another agent started, or what is queued, running or waiting on you (status needs_you). Lists the account's agent app tasks, newest first. Compact by default: id, repo (owner/name), title, status (queued|running|needs_you|succeeded|failed|stopped), agentName, runCount, usd, createdAt and endedAt (epoch ms or null); detail: true adds the agent ({ id, name, provider, modelId }), activeMs, startedAt and updatedAt. Filter with status and with repo (owner/name); oldestFirst lists oldest first. Paged: limit (default 20, at most 100) and cursor (nextCursor from the page before, with the same filters). get_task reads one task's runs.",
+			"Use it to find a task you or another agent started, or what is queued, running or waiting on you (status needs_you). Lists the account's agent app tasks, newest first. Compact by default: id, repo (owner/name), title, host, status (queued|running|paused|needs_you|succeeded|failed|stopped), agentName, runCount, usd, createdAt and endedAt (epoch ms or null); detail: true adds the agent ({ id, name, provider, modelId }), activeMs, startedAt and updatedAt. Running tasks include currentRun (id, status, modelId, updatedAt in epoch ms) or null without an open attempt. Last recorded state does not prove liveness. Filter with search (title words), host (local or cloud), status and repo (owner/name); oldestFirst lists oldest first. Paged: limit (default 20, at most 100) and cursor (nextCursor from the page before, with the same filters). get_task reads one task's runs.",
 		input: {
+			cloudHealth: z
+				.boolean()
+				.optional()
+				.describe(
+					"Include the last 24 hours of cloud tasks for this account or repo, regardless of pagination or status",
+				),
 			status: status.optional(),
+			host: z.enum(TASK_HOSTS).optional(),
 			repo: repo.optional().describe("Only this repository's tasks (owner/name)"),
+			search: z.string().optional().describe(TASK_SEARCH_DESCRIPTION),
 			oldestFirst: z.boolean().optional().describe("List oldest first instead of newest first"),
 			detail: detailInput("each task's agent, activeMs, startedAt and updatedAt"),
 			limit: z
@@ -62,7 +71,27 @@ export const AUTOPILOT_TASK_TOOLS = [
 				.describe("Tasks per page, default 20, at most 100"),
 			cursor: pageInput.cursor,
 		},
-		output: { tasks: z.array(taskItem), nextCursor },
+		output: {
+			tasks: z.array(taskItem),
+			cloudHealth: z
+				.object({
+					since: z.number(),
+					asOf: z.number(),
+					tasks: z.number(),
+					ended: z.number(),
+					succeeded: z.number(),
+					prs: z.number(),
+					stuck: z.number(),
+					manual: z.number(),
+					usd: z.number(),
+					p95Ms: z.number().nullable(),
+					successRate: z.number().nullable(),
+					costPerPrUsd: z.number().nullable(),
+					nextAction: z.string(),
+				})
+				.optional(),
+			nextCursor,
+		},
 		writes: false,
 		recover: TASK_LIST_RECOVERY,
 		run: async (c, { detail, limit, ...filters }) => {
@@ -77,11 +106,27 @@ export const AUTOPILOT_TASK_TOOLS = [
 		name: "get_task",
 		title: "Get task",
 		description:
-			"Use it to see how each attempt at a task went. Reads one task with its runs, newest last; a task with no runs is still queued, waiting for a runner to claim it. Linked tasks include sessionId. A task routed because no worker was named also has routedModel (provider/modelId) and routeReason. Each run: each run's id, attempt, status, outcome (pr_opened|no_change|failed|stopped|budget_cap|timed_out|blocked|output_limit, or null while it runs; blocked: the agent reported its task or environment broken, and the run carries problem {kind, detail, refusal}: detail is the agent's words, refusal the engine's record of the permission it was refused, with a nextAction), modelId, usd, checksPassed (null until checks ran), prNumber, startedAt and endedAt. detail: true adds the task's prompt and each run's provider, mode, tokens, activeMs, ownerInterrupts, unansweredQuestions (questions for the owner no one answered; a run with any is no first-try pass) and timings. A pull request's review and merge are read with get_review by repo and prNumber; landing says if its pull request landed. cost estimates model and machine USD across attempts. cost.sandboxUsage summarizes reported machines. For settled runs, weightedMs counts plan time, overageMs is the part past included time, and chargedMicros is the actual cloud debit in millionths of a dollar. Check unsettledRuns before treating the debit as final.",
+			"Use it to see how each attempt at a task went. Reads one task with its runs, newest last; a task with no runs is still queued, waiting for a runner to claim it. Linked tasks include sessionId. forks lists up to 24 recent child tasks across saved workspaces, newest first. moreForks indicates older children. A task routed because no worker was named also has routedModel (provider/modelId) and routeReason. Each run: each run's id, attempt, status, outcome (pr_opened|no_change|failed|stopped|budget_cap|timed_out|blocked|output_limit, or null while it runs; blocked: the agent reported its task or environment broken, and the run carries problem {kind, detail, refusal}: detail is the agent's words, refusal the engine's record of the permission it was refused, with a nextAction), modelId, usd, checksPassed (null until checks ran), prNumber, startedAt and endedAt. detail: true adds the task's prompt and each run's provider, mode, tokens, activeMs, ownerInterrupts, unansweredQuestions (questions for the owner no one answered; a run with any is no first-try pass) and timings. A pull request's review and merge are read with get_review by repo and prNumber; landing says if its pull request landed. cost estimates model and machine USD across attempts. cost.sandboxUsage summarizes reported machines. For settled runs, weightedMs counts plan time, overageMs is the part past included time, and chargedMicros is the actual cloud debit in millionths of a dollar. Check unsettledRuns before treating the debit as final.",
 		input: { taskId, detail: detailInput("the prompt and every run field") },
 		output: {
 			taskUrl: z.string(),
+			queueAction: z.string().optional(),
+			retryAfterMs: z
+				.number()
+				.optional()
+				.describe("Remaining wait before retry_task can redispatch a queued cloud task"),
 			task: taskItem.extend({
+				forks: z
+					.array(
+						z.object({
+							id: z.string(),
+							title: z.string(),
+							status: z.string(),
+							forkRunId: z.string(),
+						}),
+					)
+					.optional(),
+				moreForks: z.boolean().optional(),
 				sessionId: z.string().optional().describe("Linked workspace session"),
 				prompt: z.string().optional().describe("With detail"),
 				report: z
@@ -123,11 +168,19 @@ export const AUTOPILOT_TASK_TOOLS = [
 			const report = found.task.report ? { report: compactReport(found.task.report) } : {};
 			const task = {
 				...compactTask(found.task),
+				forks: found.task.forks,
+				moreForks: found.task.moreForks,
 				...(found.task.sessionId ? { sessionId: found.task.sessionId } : {}),
 				...report,
 				...(found.task.cost ? { cost: found.task.cost } : {}),
 			};
-			return { taskUrl: url, task, runs: found.runs.map(compactRun) };
+			return {
+				taskUrl: url,
+				queueAction: found.queueAction,
+				retryAfterMs: found.retryAfterMs,
+				task,
+				runs: found.runs.map(compactRun),
+			};
 		},
 	}),
 	tool({
@@ -145,7 +198,7 @@ export const AUTOPILOT_TASK_TOOLS = [
 		name: "retry_task",
 		title: "Retry task",
 		description:
-			"Use it to run a failed or stopped task again, such as a get_inbox budget_stop or owner_end item once its cause is fixed (to change the prompt, start a new task instead). Pass optional host (local or cloud) to hand off the retry between your local runner and CodePanel Cloud, and for a routed or delegated task a tier (economy, balanced, frontier) or model (provider/modelId) to run it on next: a delegated task's report names the next tier when its run fails. Queues the task again, so a runner claims it as its next attempt, and its earlier runs leave the inbox. A task already queued is left as it is, so the same call again changes nothing; a cancelled or succeeded task, one with a run in progress or one at its run limit is refused. Undo with cancel_task. Needs tasks:write. Returns { before, after, nextAction }, each the task as get_task shows it; nextAction names the wait call, which brings the retried run's report to this conversation in a client that did not run the call in the background.",
+			"Use it to run a failed or stopped task again, such as a get_inbox budget_stop or owner_end item once its cause is fixed (to change the prompt, start a new task instead). Pass optional host (local or cloud) to hand off the retry between your local runner and CodePanel Cloud, and for a routed or delegated task a tier (economy, balanced, frontier) or model (provider/modelId) to run it on next: a delegated task's report names the next tier when its run fails. Queues the task again, so a runner claims it as its next attempt, and its earlier runs leave the inbox. After a minute in the cloud queue, retry requests another dispatch of the same task. Repeated requests within a minute leave the same host and model queued; a cancelled or succeeded task, one with a run in progress or one at its run limit is refused. Undo with cancel_task. Needs tasks:write. Returns { before, after, nextAction }, each the task as get_task shows it; nextAction names the wait call, which brings the retried run's report to this conversation in a client that did not run the call in the background.",
 		input: {
 			taskId,
 			host: z

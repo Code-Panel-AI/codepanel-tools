@@ -4,7 +4,7 @@
  * their own (tools/export): the ticket's shape and the socket's messages
  * mirror apps/runner/ticket.ts and apps/runner/protocol.ts, and
  * runSocket.backend.test.ts checks them against the runner itself. No
- * node module here: the hosted MCP server, in Convex, bundles this file;
+ * node module here: the hosted MCP server, in the Worker, bundles this file;
  * minting a ticket is localRunner.ts's.
  */
 const REFUSED_CLOSE_CODE = 4401;

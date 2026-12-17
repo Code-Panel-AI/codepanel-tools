@@ -1,4 +1,4 @@
-/** GET /admin/evals (convex/admin/evalsValidators.ts). The CLI prints a summary. */
+/** GET /admin/evals. The CLI prints a summary. */
 import type { AdminReport } from "./adminClient";
 
 export interface AdminEvalRun {

@@ -77,7 +77,13 @@ export const AGENT_APP_LISTS = [
 ];
 
 /** Reads that are compact by default and take `detail` for the rest. */
-export const AGENT_APP_DETAIL_READS = [...AGENT_APP_LISTS, "get_task", "get_run", "get_run_diff"];
+export const AGENT_APP_DETAIL_READS = [
+	...AGENT_APP_LISTS,
+	"get_task",
+	"get_run",
+	"get_run_diff",
+	"get_run_evidence",
+];
 
 /**
  * The most bytes each read's default answer may take on the conformance
@@ -92,6 +98,7 @@ export const DEFAULT_RESPONSE_BYTES: Record<string, number> = {
 	get_run: 1_000,
 	wait_for_run: 1_100,
 	get_run_diff: 300,
+	get_run_evidence: 500,
 	list_coding_agents: 550,
 	list_teams: 600,
 	list_connections: 1_200,

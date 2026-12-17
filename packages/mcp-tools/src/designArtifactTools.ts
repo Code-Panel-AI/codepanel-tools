@@ -14,12 +14,16 @@ import {
 	createArtifact,
 	decomposeArtifact,
 	getArtifact,
+	getRepoGovernance,
 	getRepoHealth,
+	getRepoSupervision,
 	listArtifacts,
+	previewGovernance,
+	refreshAdmission,
 	resolveArtifactComment,
 	updateArtifact,
 } from "../../client/src/designArtifactsClient";
-import { repo, tool } from "./define";
+import { pr, repo, tool } from "./define";
 
 const artifactId = z
 	.string()
@@ -157,6 +161,51 @@ export const DESIGN_ARTIFACT_TOOLS = [
 		},
 		writes: true,
 		run: (c, a) => decomposeArtifact(c, a),
+	}),
+	tool({
+		name: "get_repo_governance",
+		title: "Check repository governance",
+		description:
+			"Read the repository mode and advisory decisions for recorded open PRs. Check truncated before treating the list as complete. Requires account-wide read.",
+		input: { repo },
+		writes: false,
+		run: (c, a) => getRepoGovernance(c, a.repo),
+	}),
+	tool({
+		name: "preview_governance",
+		title: "Preview a proposed task",
+		description:
+			"Check a proposed task before starting work. Returns go, join, wait, revise or stop with evidence and a next action. Reserves no work and runs no commands. Requires account-wide read.",
+		input: {
+			repo,
+			title: z.string().trim().min(1).max(500),
+			writeScope: z
+				.array(z.string().max(300))
+				.max(50)
+				.describe("Repository paths or prefixes the task would change"),
+			artifactId: artifactId.optional(),
+			acceptanceCommand: z.string().max(500).optional().describe("Proposed verification command"),
+		},
+		writes: false,
+		run: (c, a) => previewGovernance(c, a),
+	}),
+	tool({
+		name: "get_repo_supervision",
+		title: "Read repository supervision",
+		description:
+			"Read the repository’s standing assignment, recent admission decisions and recurring reasons. Records are historical. Call refresh_admission for current GitHub evidence. Requires account-wide read.",
+		input: { repo },
+		writes: false,
+		run: (c, a) => getRepoSupervision(c, a.repo),
+	}),
+	tool({
+		name: "refresh_admission",
+		title: "Recheck pull request admission",
+		description:
+			"Recheck an open pull request against repository supervision and record the decision. Can publish CodePanel / admission on GitHub, including a failure after revocation. Check decision, nextAction and published. Requires account-wide repos:write.",
+		input: { repo, pr },
+		writes: true,
+		run: (c, a) => refreshAdmission(c, a.repo, a.pr),
 	}),
 	tool({
 		name: "get_repo_health",

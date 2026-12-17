@@ -16,6 +16,12 @@ export type DesignArtifactList = Json200<"/api/v1/artifacts", "get">;
 export type DesignArtifactSummary = DesignArtifactList["artifacts"][number];
 export type DesignArtifactDetail = Json200<"/api/v1/artifacts/get", "get">;
 export type DecomposeArtifactResult = Json200<"/api/v1/artifacts/decompose", "post">;
+export type GovernanceReport = Json200<"/api/v1/repos/governance", "get">;
+export type SupervisionReport = Json200<"/api/v1/repos/governance/supervision", "get">;
+export type AdmissionRecord = Json200<"/api/v1/repos/governance/supervision/refresh", "post">;
+export type GovernancePreview = Json200<"/api/v1/repos/governance/preview", "post">;
+export type GovernancePreviewArgs =
+	paths["/api/v1/repos/governance/preview"]["post"]["requestBody"]["content"]["application/json"];
 export type RepoHealthReport = Json200<"/api/v1/repos/health", "get">;
 
 export const ARTIFACT_KINDS = ["adr", "spec", "rfc", "plan"] as const;
@@ -112,3 +118,20 @@ export const decomposeArtifact = (c: CodePanelClient, args: DecomposeArtifactArg
 
 export const getRepoHealth = (c: CodePanelClient, repo: string) =>
 	c.request<RepoHealthReport>("GET", "/repos/health", { repo });
+
+export const getRepoGovernance = (c: CodePanelClient, repo: string) =>
+	c.request<GovernanceReport>("GET", "/repos/governance", { repo });
+
+export const previewGovernance = (c: CodePanelClient, args: GovernancePreviewArgs) =>
+	c.request<GovernancePreview>(
+		"POST",
+		"/repos/governance/preview",
+		{ ...args },
+		{ idempotent: true },
+	);
+
+export const getRepoSupervision = (c: CodePanelClient, repo: string) =>
+	c.request<SupervisionReport>("GET", "/repos/governance/supervision", { repo });
+
+export const refreshAdmission = (c: CodePanelClient, repo: string, prNumber: number) =>
+	c.request<AdmissionRecord>("POST", "/repos/governance/supervision/refresh", { repo, prNumber });

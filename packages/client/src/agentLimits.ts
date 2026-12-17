@@ -5,6 +5,8 @@
  * presence.
  */
 
+// A multiple of four keeps each base64 fragment independently decodable.
+export const EVIDENCE_FRAGMENT_CHARS = 4096;
 export const AGENT_NAME_MAX_CHARS = 40;
 export const AGENT_INSTRUCTIONS_MAX_CHARS = 4000;
 
@@ -17,6 +19,8 @@ export const MAX_REVIEWERS_PER_PANEL = 10;
 
 /** Agent presence: how long a session counts as live and how much one session may report (docs/agent-presence-plan.md). */
 export const PRESENCE_LIMITS = {
+	liveNames: 200,
+	searchWindow: 1024,
 	/** A session with no heartbeat for this long is no longer shown as working. */
 	liveMs: 10 * 60_000,
 	/** Rows older than this are deleted by the next heartbeat in the repository. */
@@ -74,3 +78,15 @@ export const INTERRUPT_SUMMARY_MAX_CHARS = 2_000;
 /** Characters of a run's patch kept; a longer one is cut and says so. */
 export const RUN_PATCH_MAX_CHARS = 200_000;
 export const RUN_STAT_MAX_CHARS = 20_000;
+
+/** Minimum time between requests to dispatch a still-queued cloud task. */
+export const CLOUD_RETRY_MS = 60_000;
+
+const TASK_SEARCH_CHARS = 120;
+const TASK_SEARCH_WORDS = 16;
+export const TASK_SEARCH_HINT = `Use up to ${TASK_SEARCH_WORDS} words and ${TASK_SEARCH_CHARS} characters.`;
+export const TASK_SEARCH_DESCRIPTION = `Match every word in the title in any order, ignoring case. ${TASK_SEARCH_HINT}`;
+export function taskSearchTooLong(value: string) {
+	const text = value.trim();
+	return text.length > TASK_SEARCH_CHARS || text.split(/\s+/).length > TASK_SEARCH_WORDS;
+}

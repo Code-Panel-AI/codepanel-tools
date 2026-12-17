@@ -3,6 +3,7 @@
  * input shape, whether it changes anything, and the client call it makes.
  * server.ts registers these; tests exercise them without stdio.
  */
+
 import { z } from "zod";
 import { REASONING_EFFORTS, SUBTASK_REVIEW_MODES } from "../../client/src/agentLiterals";
 import {
@@ -22,6 +23,7 @@ import { AGENT_APP_TOOLS } from "./agentAppTools";
 import { AGENT_FEEDBACK_TOOL, AGENT_FEEDBACK_TOOLS } from "./agentFeedbackTool";
 import { BRIEF_TOOLS, LOCAL_REVIEW_TOOL } from "./briefTools";
 import { BUDGET_TOOLS } from "./budgetTools";
+import { CONVERSATION_TOOLS } from "./conversationTools";
 import { DECISION_TOOLS } from "./decisionTools";
 import {
 	crossFamilyReview,
@@ -537,6 +539,7 @@ const DEFINED_TOOLS: ToolDef[] = [
 	...FINDING_TOOLS,
 	...DECISION_TOOLS,
 	...PRESENCE_TOOLS,
+	...CONVERSATION_TOOLS,
 	...DESIGN_ARTIFACT_TOOLS,
 	...AGENT_FEEDBACK_TOOLS,
 	...POLICY_TOOLS,

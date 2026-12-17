@@ -1,11 +1,10 @@
 /**
- * The agent's way to tell the CodePanel team what got in its way: a confusing
- * error, a missing option, a description that misled it, a call it had to
- * retry. Server instructions and tool errors (run.ts) point here, so the
- * agent hears of it at the moment it is stuck, not only when it reads the
- * tool list. Reports land in the admin Inbox (topic "agent") and, when a
- * channel is set, in Slack or Discord, where the owner can have an agent open
- * the proposed fix (convex/admin/agentReports.ts).
+ * The agent's way to tell the CodePanel team what got in its way: a confusing error,
+ * a missing option, a description that misled it, a call it had to retry. Server
+ * instructions and tool errors (run.ts) point here, so the agent hears of it at the
+ * moment it is stuck, not only when it reads the tool list. Reports land in the admin
+ * Inbox (topic "agent") and, when a channel is set, in Slack or Discord, where the
+ * owner can have an agent open the proposed fix.
  */
 import { z } from "zod";
 import { AGENT_FEEDBACK_OUTCOMES } from "../../client/src/client";
@@ -13,7 +12,7 @@ import { tool } from "./define";
 
 export const AGENT_FEEDBACK_TOOL = "send_feedback_to_codepanel";
 
-/** Mirror SITE_FEEDBACK_MAX_MESSAGE, AGENT_FEEDBACK_MAX_PROPOSED_FIX and AGENT_FEEDBACK_MAX_TOOL in convex/lib/siteFeedback.ts. */
+/** Mirror SITE_FEEDBACK_MAX_MESSAGE, AGENT_FEEDBACK_MAX_PROPOSED_FIX and AGENT_FEEDBACK_MAX_TOOL. */
 export const MAX_MESSAGE = 4000;
 export const MAX_PROPOSED_FIX = 4000;
 export const MAX_TOOL = 80;

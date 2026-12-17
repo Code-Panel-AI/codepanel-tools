@@ -45,7 +45,7 @@ export const REPLACED_SETTINGS =
 	"get_X and set_X are now `settings` and `update_settings` with name X: budget, auto_reload, credits_first, credits_low, day_cap (was get_agent_day_cap and set_agent_day_cap), account_mode, agent_defaults, environment and model_gateway";
 
 const PLAN_READ =
-	"plan() is read-only: the plan in force (id free, solo, team or scale; source subscription, comp or free), sandboxHoursIncluded, this month's pull requests, sandbox (cloud runs' awake hours this month: usedHours of includedHours, overageUsd charged from credits past them at overageUsdPerHour) and the paid plans for sale. On Free there are no hosted reviews or cloud agent runs (plan_required): review with get_review_brief and run agents with host local. Only the owner changes the plan, in the browser";
+	"plan() is read-only: the plan in force (id free, solo, team or scale; source subscription, comp or free), sandboxHoursIncluded, creditBalanceUsd (before holds, negative means owed, omitted if disabled or unavailable), this month's pull requests, sandbox (cloud runs' awake hours this month: usedHours of includedHours, overageUsd charged from credits past them at overageUsdPerHour) and the paid plans for sale. On Free there are no hosted reviews or cloud agent runs (plan_required): review with get_review_brief and run agents with host local. Only the owner changes the plan, in the browser";
 
 /** Each name's fields, from the tools' own schemas, so the description cannot drift. */
 function fields(targets: Record<SettingName, ToolDef>): string {

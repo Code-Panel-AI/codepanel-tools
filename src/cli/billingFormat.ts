@@ -6,6 +6,8 @@
 
 import type { BillingState, MePlan } from "@codepanel/client/apiTypes";
 
+import { creditFigure } from "@codepanel/client/money";
+
 /** Wide enough for the dearest plan's price, so the columns line up. */
 const PRICE_WIDTH = 11;
 
@@ -36,6 +38,11 @@ export function formatWhoamiPlan(plan: MePlan): string {
 
 export function formatBilling(state: BillingState): string {
 	const lines = [`Plan: ${planLine(state.plan)}`];
+	if (state.available) {
+		const { owed, amount } = creditFigure(state.creditBalanceUsd);
+		const label = owed ? "Credits owed" : "Credit balance before holds";
+		lines.push(`${label}: ${amount ?? "Unavailable"}`);
+	}
 	if (state.subscription) {
 		const end = new Date(state.subscription.currentPeriodEnd).toISOString().slice(0, 10);
 		lines.push(

@@ -1,9 +1,8 @@
 /**
- * The agent app's runs (GET /tasks/runs/get and the routes next to it):
- * start a task, read a run, wait on it, answer what it asks, read its diff,
- * stop it. Every tool lists an outputSchema and returns structuredContent;
- * reads are compact unless `detail` is set; a refusal carries a stable
- * `reason` and the `nextAction` to take (convex/lib/runRefusal.ts).
+ * The agent app's runs (GET /tasks/runs/get and the routes next to it): start a task,
+ * read a run, wait on it, answer what it asks, read its diff, stop it. Every tool
+ * lists an outputSchema and returns structuredContent; reads are compact unless
+ * `detail` is set; a refusal carries a stable `reason` and the `nextAction` to take.
  */
 
 import { z } from "zod";
@@ -14,6 +13,7 @@ import type {
 	ModelSwitched,
 	RunDetail,
 	RunDiff,
+	RunEvidence,
 	RunMessageSent,
 	RunPaused,
 	RunResumed,
@@ -34,6 +34,7 @@ import {
 	WAIT_RUN_OUTPUT,
 } from "./autopilotRunSchemas";
 import { repo, type ToolContext, tool } from "./define";
+import { evidencePage } from "./evidencePage";
 import { followTask } from "./followTask";
 import { machineArg } from "./machineTools";
 import { CALL_LIMIT } from "./waitTools";
@@ -113,7 +114,9 @@ export const AUTOPILOT_RUN_TOOLS = [
 			artifactId: z
 				.string()
 				.optional()
-				.describe("Optional approved design artifact id this task implements"),
+				.describe(
+					"Approved design artifact id. Coordinate mode requires an owner-approved repository revision, writeScope and acceptanceCommand. Check preview_governance first.",
+				),
 			lane: z
 				.string()
 				.max(80)
@@ -236,6 +239,42 @@ export const AUTOPILOT_RUN_TOOLS = [
 		},
 	}),
 	tool({
+		name: "get_run_evidence",
+		title: "Get cloud browser evidence",
+		description:
+			"Read the latest recorded browser check for a cloud run, its viewport, step and expiry. Detail returns bounded JPEG and WebM fragments. Append each field separately until nextCursor is null. Prefer CLI for full files. Check get_run separately for overall verification. Requires read.",
+		input: {
+			runId,
+			detail: detail.describe("Return base64 fragments"),
+			cursor: z.string().max(64).optional().describe("nextCursor for this run"),
+		},
+		output: {
+			nextCursor: z.string().nullable().optional(),
+			evidence: z
+				.object({
+					viewport: z.enum(["desktop", "mobile"]),
+					result: z.enum(["passed", "failed"]),
+					step: z.number(),
+					capturedAt: z.number(),
+					expiresAt: z.number(),
+					screenshot: z.string().optional(),
+					video: z.string().optional(),
+				})
+				.nullable(),
+			nextAction: z.string(),
+		},
+		writes: false,
+		recover: RUN_RECOVERY,
+		run: async (c, { runId, detail, cursor }) =>
+			evidencePage(
+				await c.request<RunEvidence>("GET", "/tasks/runs/evidence", {
+					runId,
+					fragment: cursor ?? (detail ? "start" : undefined),
+				}),
+				cursor !== undefined || detail === true,
+			),
+	}),
+	tool({
 		name: "get_run_diff",
 		title: "Get run diff",
 		description:
@@ -341,7 +380,7 @@ export const AUTOPILOT_RUN_TOOLS = [
 		name: "send_run_message",
 		title: "Send run message",
 		description:
-			"Use it to steer a live local loop run without stopping it: pass runId, text (up to 4,000 characters), and optional mode (steer by default to mark the message urgent for the next model turn, or queue to append as standard follow-up guidance before the next turn). The runner peeks pending messages before the next model call, logs each as a steering event, appends it to conversation history, and then acknowledges delivery. Ended runs are refused (run_ended); external agent CLI runs, cloud runs, and runs already checking or reviewing are refused (message_unsupported). Needs tasks:write. Returns { message }.",
+			"Use it to steer a live local or cloud CodePanel loop run without stopping it: pass runId, text (up to 4,000 characters), and optional mode (steer by default to mark the message urgent for the next model turn, or queue to append as standard follow-up guidance before the next turn). The runner peeks pending messages before the next model call, logs each as a steering event, appends it to conversation history, and then acknowledges delivery. Ended runs are refused (run_ended); external agent CLI runs and runs already checking or reviewing are refused (message_unsupported). Needs tasks:write. Returns { message }.",
 		input: {
 			runId,
 			text: z

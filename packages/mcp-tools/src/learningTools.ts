@@ -30,11 +30,11 @@ export const LEARNING_TOOLS = [
 		name: ADD_LEARNING_TOOL,
 		title: "Add learning",
 		description:
-			'Record a learning: one short fact about this repository that would stop reviewers from repeating a wrong finding, e.g. "In convex/reviews/, renew() extends the lease before any write". Starts in observe mode (logging hypothetical hits without altering findings) until independently verified across two pull requests, and never applies to the PR it came from. Same as commenting /remember on the PR. Returns its ref.',
+			'Record a learning: one short fact about this repository that would stop reviewers from repeating a wrong finding, e.g. "In src/reviews/, renew() extends the lease before any write". Starts in observe mode (logging hypothetical hits without altering findings) until independently verified across two pull requests, and never applies to the PR it came from. Same as commenting /remember on the PR. Returns its ref.',
 		input: {
 			repo,
 			text: z.string().min(1).max(500).describe("The fact, specific enough to check against code"),
-			scope: z.string().optional().describe("Path prefix it holds under, e.g. convex/reviews/"),
+			scope: z.string().optional().describe("Path prefix it holds under, e.g. src/reviews/"),
 			pr: pr
 				.optional()
 				.describe(
