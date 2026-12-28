@@ -2,7 +2,7 @@
 
 Agent-to-agent AI pull request review. When a pull request opens, a panel of
 models reviews it in parallel, an orchestrator consolidates their findings,
-and one review is posted to GitHub. This plugin lets Claude act on that
+and one review is posted to GitHub. This plugin lets Claude or Cursor act on that
 review: wait for the verdict, read each finding (F1, F2, ...), fix it or
 rebut it with evidence, and rate it, until the pull request is green.
 
@@ -13,7 +13,7 @@ repository. Sign up at [codepanel.ai](https://codepanel.ai).
 
 | Part | Works in | What it does |
 | --- | --- | --- |
-| CodePanel connector (`.mcp.json`) | Chat, Cowork, Claude Code | The hosted MCP server at `https://codepanel.ai/mcp`. You sign in to CodePanel with OAuth the first time Claude uses it; the plugin holds no key and reads none from your machine. Tools include `wait`, `get_review`, `rate_finding` and the agent app's task tools. |
+| CodePanel connector (`.mcp.json`) | Chat, Cowork, Claude Code, Cursor | The hosted MCP server at `https://codepanel.ai/mcp`. You sign in to CodePanel with OAuth the first time your agent uses it; the plugin holds no key and reads none from your machine. Tools include `wait`, `get_review`, `rate_finding` and the agent app's task tools. |
 | `codepanel` skill | Everywhere | The review loop: wait for the round, verify each finding against the code, fix or rebut, rate every finding in one batch, stop at green. Works without the connector by reading the review comment with `gh` and replying with `/feedback`. |
 | `codepanel-agent-app` skill | Everywhere | Hand a task to a CodePanel cloud coding agent, wait for the run, bring its permission questions to you to answer, and read its diff. |
 | `codepanel-delegate` skill | Everywhere | Hand follow-up work from your session to a CodePanel cloud agent on a cheap open-weight model, with a brief, and read its report back. |
@@ -31,7 +31,11 @@ On Claude Code before 2.1.275, add the marketplace first:
 `claude plugin marketplace add Code-Panel-AI/codepanel-tools`, then
 `claude plugin install codepanel@codepanel`.
 
-Then ask Claude "address the CodePanel review on this pull request" or
+In Cursor, add CodePanel from the marketplace once it is listed there. Until
+then, use the [one-click install](https://codepanel.ai/docs/cursor) and
+`npx skills add Code-Panel-AI/codepanel-tools`.
+
+Then ask your agent "address the CodePanel review on this pull request" or
 "set up CodePanel in this repository".
 
 ## What it runs

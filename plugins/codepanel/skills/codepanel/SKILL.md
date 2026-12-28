@@ -37,7 +37,7 @@ An agent's `down` verdict opens a dispute (~20s adjudication, auto-counts at 4 m
 
 ## Optional local check & handoff
 
-- Optional free pre-push check: `get_review_brief` (or `codepanel review --local`) run in a fresh-context subagent; submit with `submit_local_review` if CodePanel skipped the commit.
+- Optional free pre-push check: `get_review_brief` (or `codepanel review --local`) run in a fresh-context subagent. In a checkout, `codepanel review --local --with auto` does it in one step after you commit: the reviewer the owner chose reads the branch on the owner's own plan and the result is submitted. Run it once per commit. When the owner wants every push reviewed, `codepanel review --local --setup` turns that on and says what is missing; pass on any sign-in it asks for. Check each finding against the code, then answer it by its id with `answer_local_findings` (or `codepanel review --local --answer L1 --as fixed|false-positive|not-worth-fixing --note "<why>"`): an answered finding stops no push and is not raised again on the branch. Otherwise submit with `submit_local_review` if CodePanel skipped the commit.
 - Optional handoff before review: `submit_handoff` with `authorAgent`, `authorModel` (only when known), and the full 40-char `sha` so reviewers skip intentional trade-offs.
 - Without MCP connected, read the `## CodePanel review` PR comment via `gh pr view <n> --json comments` and reply with one `/feedback F3 up fixed --agent <name>` comment.
 

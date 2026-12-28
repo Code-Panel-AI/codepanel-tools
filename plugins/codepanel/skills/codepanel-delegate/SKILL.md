@@ -6,7 +6,7 @@ license: MIT
 
 # Delegating follow-up work to a cloud agent
 
-A cloud agent takes one piece of work, does it in a sandbox, and opens a pull request. CodePanel's panel reviews that pull request and lands it once the gate passes. It runs on a cheap open-weight coding model by default, so delegate work you would otherwise leave behind rather than do it here or drop it.
+A cloud agent takes one piece of work, does it in a sandbox, and opens a pull request. CodePanel's panel reviews that pull request. It stays open for the user to merge. Pass `land: true` only when the user authorized merging. It runs on a cheap open-weight coding model by default, so delegate work you would otherwise leave behind rather than do it here or drop it.
 
 Delegate work that stands on its own: a test, a contained fix, a refactor across a few files, docs that drifted. Do it here instead when it depends on code you have not pushed, or when it is part of the change you are making.
 
@@ -24,7 +24,7 @@ The cloud agent knows nothing of this conversation. A cheap model works well fro
 - `files`: the paths to start from.
 - `constraints`: what not to touch, conventions to keep, scope limits.
 - `doneWhen`: the exact check that proves it done, such as `bun test src/lib/foo.test.ts` passing with a new case for X. Without it, the agent cannot tell when to stop.
-- `handoff`: `{ from: "claude-code", session: <your current git branch>, prNumber: <the pull request you are on, if any> }`. The branch is the key a resumed or later session finds its handoffs by, since it can always read it with `git branch --show-current`. With `prNumber`, CodePanel also posts the report on that pull request as a comment when the run ends.
+- `handoff`: `{ from: <your harness, such as "claude-code" or "cursor">, session: <your current git branch>, prNumber: <the pull request you are on, if any> }`. The branch is the key a resumed or later session finds its handoffs by, since it can always read it with `git branch --show-current`. With `prNumber`, CodePanel also posts the report on that pull request as a comment when the run ends.
 
 The CLI does the same: `codepanel task delegate owner/name --title "..." --context "..." --files a.ts,b.ts --done-when "..." "<prompt>"`.
 
@@ -56,7 +56,7 @@ Tell the user each task you delegated: its id, title and tier. When you resume w
 
 When `state` is:
 
-- `done`: review the pull request's findings with `get_review` if your work depends on it. Otherwise report it and move on; it lands on its own once the gate passes.
+- `done`: review the pull request's findings with `get_review` if your work depends on it. Otherwise report it and move on; it stays open for the user to merge unless you passed `land: true`.
 - `failed`: read `summary`, then `nextAction`. When `escalation` is present, the task already climbed one tier and failed again there. When it is absent, the run did not climb: it was opted out, on a named model or `frontier`, stopped for a reason a stronger model would not fix, or no model on the next tier was reachable. If the brief was the problem, start a new task with a better brief. If the model fell short, `retry_task` with the tier `nextAction` names. A run stopped at a spending cap needs the cap raised, not a stronger model. Pass `handoff.escalate: false` when delegating if a failure should stay where it is.
 - `stopped`: someone cancelled it. `retry_task` runs it again if the work is still wanted.
 - `needs_you`: the run asked a permission question. Only your user answers it; follow the codepanel-agent-app skill's rules for interrupts.
