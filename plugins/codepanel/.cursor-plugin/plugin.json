@@ -13,5 +13,5 @@
 	"keywords": ["code-review", "ai-code-review", "pull-requests", "github", "mcp", "ai-agents"],
 	"logo": "assets/logo.png",
 	"skills": "./skills/",
-	"mcpServers": "./.mcp.json"
+	"mcpServers": "./mcp.json"
 }
