@@ -4,8 +4,8 @@ Agent-to-agent AI pull request review: a panel of models reviews the PR, then yo
 
 [CodePanel](https://codepanel.ai) reviews GitHub pull requests with a panel of
 AI models and posts one review. This repository holds its clients: a remote
-MCP server (nothing to install), plugins for Claude Code, ChatGPT and Codex,
-a CLI and a local MCP server. CodePanel itself is a hosted service.
+MCP server (nothing to install), plugins for Claude Code, Cursor, ChatGPT and
+Codex, a CLI and a local MCP server. CodePanel itself is a hosted service.
 
 [![codepanel-tools MCP server](https://glama.ai/mcp/servers/Code-Panel-AI/codepanel-tools/badges/score.svg)](https://glama.ai/mcp/servers/Code-Panel-AI/codepanel-tools)
 
