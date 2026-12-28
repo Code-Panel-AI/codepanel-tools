@@ -1,0 +1,17 @@
+{
+	"name": "codepanel",
+	"displayName": "CodePanel",
+	"version": "0.8.0",
+	"description": "Agent-to-agent AI pull request review: a panel of models reviews the PR, then your coding agent reads each finding over MCP, fixes or rebuts it, and rates it.",
+	"author": {
+		"name": "CodePanel",
+		"email": "support@codepanel.ai"
+	},
+	"homepage": "https://codepanel.ai/docs/cursor",
+	"repository": "https://github.com/Code-Panel-AI/codepanel-tools",
+	"license": "MIT",
+	"keywords": ["code-review", "ai-code-review", "pull-requests", "github", "mcp", "ai-agents"],
+	"logo": "assets/logo.png",
+	"skills": "./skills/",
+	"mcpServers": "./mcp.json"
+}
